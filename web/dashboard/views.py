@@ -870,7 +870,9 @@ def movements(request):
     cycles = []
     if not direction and category not in {"reward", "crafting"}:
         for cycle in build_trade_cycles(cycle_source_rows):
-            cycle_cards = [cycle.get("purchase_card") or {}, cycle.get("sale_card") or {}]
+            cycle_cards = [cycle.get("purchase_card") or {}, cycle.get("sale_card") or {}] + [
+                part.get("sale_card") or {} for part in cycle.get("joint_parts") or []
+            ]
             cycle_at = _movement_datetime(cycle.get("occurred_at"))
             if category not in {"all", "trading"} and cycle.get("category") != category:
                 continue
@@ -893,6 +895,8 @@ def movements(request):
     for cycle in cycles:
         cycle["row_type"] = "cycle"
         cycle["purchase_at_dt"] = _movement_datetime(cycle.get("purchase_at"))
+        for part in cycle.get("joint_parts") or []:
+            part["purchase_at_dt"] = _movement_datetime(part.get("purchase_at"))
         cycle["sale_at_dt"] = _movement_datetime(cycle.get("sale_at"))
         cycle["occurred_at_dt"] = _movement_datetime(cycle.get("occurred_at"))
         consumed_movement_ids.update(str(value) for value in cycle.get("movement_ids") or [] if value)

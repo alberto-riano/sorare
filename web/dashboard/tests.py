@@ -1431,6 +1431,52 @@ class MovementHistoryTests(TestCase):
             ["Daley Blind", "Viktor Tsygankov"],
         )
 
+    @staticmethod
+    def _joint_trade_movements():
+        frutos = {
+            "asset_id": "frutos-3", "player": "De Frutos", "player_slug": "de-frutos",
+            "team": "Rayo Vallecano", "rarity": "super_rare", "season_year": 2026,
+            "in_season": True, "is_laliga": True, "serial_number": 3,
+        }
+        lemar = {
+            "asset_id": "lemar-3", "player": "Thomas Lemar", "player_slug": "thomas-lemar",
+            "team": "Elche CF", "rarity": "super_rare", "season_year": 2026,
+            "in_season": True, "is_laliga": True, "serial_number": 3,
+        }
+        tigrao = {
+            "asset_id": "tigrao-cl", "player": "Gabriel Tigrão", "player_slug": "gabriel-tigrao",
+            "team": "Equipo", "rarity": "super_rare", "season_year": 2025,
+            "in_season": False, "is_laliga": False, "serial_number": 7,
+        }
+        return [
+            {"id": "frutos-buy", "occurred_at": "2026-10-08T05:26:00Z", "direction": "purchase", "cash_direction": "purchase", "market": "Subasta", "category": "laliga_inseason", "cards": [frutos], "received_cards": [frutos], "sent_cards": [], "gross_eur": 16.96, "net_eur": 16.96},
+            {"id": "lemar-buy", "occurred_at": "2026-09-03T12:14:00Z", "direction": "purchase", "cash_direction": "purchase", "market": "Subasta", "category": "laliga_inseason", "cards": [lemar], "received_cards": [lemar], "sent_cards": [], "gross_eur": 30.51, "net_eur": 30.51},
+            {"id": "joint-trade", "occurred_at": "2026-11-18T22:43:00Z", "direction": "trade", "cash_direction": "sale", "market": "Intercambio + dinero", "category": "laliga_inseason", "cards": [frutos, lemar, tigrao], "received_cards": [tigrao], "sent_cards": [frutos, lemar], "gross_eur": 82.0, "net_eur": 77.9, "fee_eur": 4.1},
+        ]
+
+    def test_cards_sent_together_form_one_operation_with_total_cost_and_profit(self):
+        cycles = build_trade_cycles(self._joint_trade_movements())
+
+        self.assertEqual(len(cycles), 1)
+        cycle = cycles[0]
+        self.assertEqual([part["sale_card"]["player"] for part in cycle["joint_parts"]], ["Thomas Lemar", "De Frutos"])
+        self.assertEqual(cycle["purchase_cost_eur"], Decimal("47.47"))
+        self.assertEqual(cycle["sale_net_eur"], Decimal("77.9"))
+        self.assertEqual(cycle["balance_eur"], Decimal("30.43"))
+        self.assertEqual([card["player"] for card in cycle["pending_received_cards"]], ["Gabriel Tigrão"])
+        self.assertEqual(set(cycle["movement_ids"]), {"frutos-buy", "lemar-buy", "joint-trade"})
+        self.assertNotIn("Venta conjunta: no se puede repartir el importe con precisión entre las cartas", cycle["notes"])
+
+    def test_joint_trade_cost_is_unknown_when_a_sent_card_has_no_purchase(self):
+        movements = [row for row in self._joint_trade_movements() if row["id"] != "lemar-buy"]
+
+        cycle = build_trade_cycles(movements)[0]
+
+        self.assertEqual(cycle["sale_net_eur"], Decimal("77.9"))
+        self.assertIsNone(cycle["purchase_cost_eur"])
+        self.assertIsNone(cycle["balance_eur"])
+        self.assertIn("1 de las 2 cartas entregadas no tiene compra registrada; coste total indeterminado", cycle["notes"])
+
     @patch("web_services.movement_history.graphql_request")
     def test_pending_trade_cards_are_enriched_with_the_current_floor(self, request):
         bought = {
@@ -2720,6 +2766,19 @@ class MovementHistoryTests(TestCase):
         self.assertContains(response, "Cartas distintas: compra #16 · venta #10")
         self.assertContains(response, "Jugador sin vender")
         self.assertNotContains(response, "Compraventas agrupadas")
+
+    def test_page_shows_joint_trade_as_one_row_with_profit_and_received_card(self):
+        MovementSnapshot.objects.create(user=self.user, movements=MovementHistoryTests._joint_trade_movements())
+
+        response = self.client.get(reverse("movements"), {"category": "laliga_inseason", "date_from": ""})
+
+        self.assertContains(response, 'class="movement-grouped-row"', count=1)
+        self.assertContains(response, "2 cartas en el mismo intercambio")
+        self.assertContains(response, "−47,47 €")
+        self.assertContains(response, "+77,90 €")
+        self.assertContains(response, "+30,43 €")
+        self.assertContains(response, "Gabriel Tigrão")
+        self.assertNotContains(response, "no se puede repartir el importe")
 
     def test_trading_shortcut_only_shows_completed_purchase_sale_cycles(self):
         canales = {

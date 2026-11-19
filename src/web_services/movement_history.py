@@ -1315,6 +1315,103 @@ def _player_card_key(card: dict) -> tuple:
     )
 
 
+JOINT_SALE_NOTE = "Venta conjunta: no se puede repartir el importe con precisión entre las cartas"
+
+
+def _merge_joint_disposals(cycles: list[dict]) -> list[dict]:
+    """Une en una sola operación las cartas que salieron juntas en el mismo intercambio.
+
+    Sorare no reparte el dinero de un intercambio entre las cartas entregadas, pero
+    sí se conoce el total recibido y lo que costó cada carta. El beneficio se calcula
+    sobre la operación completa: dinero recibido (neto de comisión) − coste total.
+    """
+    groups: dict[str, list[int]] = {}
+    for index, cycle in enumerate(cycles):
+        sale_id = str((cycle.get("sale") or {}).get("id") or "")
+        if sale_id and int(cycle.get("sent_count") or 0) > 1:
+            groups.setdefault(sale_id, []).append(index)
+    if not groups:
+        return cycles
+
+    joint_by_first_index: dict[int, dict] = {}
+    merged_indexes: set[int] = set()
+    for sale_id, indexes in groups.items():
+        parts = sorted(
+            (cycles[index] for index in indexes),
+            key=lambda part: _movement_timestamp({"occurred_at": part.get("purchase_at")}),
+        )
+        first = parts[0]
+        sale = first.get("sale") or {}
+        sent_count = int(first.get("sent_count") or len(parts))
+        missing = max(sent_count - len(parts), 0)
+        costs = [part.get("purchase_cost_eur") for part in parts]
+        total_cost = (
+            sum((Decimal(str(cost)) for cost in costs), Decimal("0"))
+            if not missing and all(cost is not None for cost in costs)
+            else None
+        )
+        sale_net = (
+            Decimal(str(sale.get("net_eur") or 0))
+            if first.get("sale_cash_direction") == "sale"
+            else None
+        )
+        notes: list[str] = []
+        for part in parts:
+            for note in part.get("notes") or []:
+                if note != JOINT_SALE_NOTE and note not in notes:
+                    notes.append(note)
+        notes.append(
+            f"Venta conjunta de {sent_count} cartas: el beneficio se calcula con el coste total de todas"
+        )
+        if missing:
+            notes.append(
+                f"{missing} de las {sent_count} cartas entregadas no tiene compra registrada; coste total indeterminado"
+            )
+        consideration: list[dict] = []
+        for part in parts:
+            consideration.extend(part.get("trade_sent_cards") or [])
+        received_in_trade = list(first.get("trade_received_cards") or [])
+        joint = dict(first)
+        joint.update({
+            "id": f"cycle:joint:{sale_id}",
+            "occurred_at": max(
+                _movement_timestamp({"occurred_at": part.get("occurred_at")}) for part in parts
+            ).isoformat(),
+            "purchase_at": first.get("purchase_at"),
+            "exact_card": all(part.get("exact_card") for part in parts),
+            "purchase_after_sale": any(part.get("purchase_after_sale") for part in parts),
+            "purchase_cost_eur": total_cost,
+            "trade_sent_cards": _unique_cards(consideration) if consideration else [],
+            "sale_net_eur": sale_net,
+            "balance_eur": sale_net - total_cost if sale_net is not None and total_cost is not None else None,
+            "category": (
+                "laliga_inseason"
+                if any(part.get("category") == "laliga_inseason" for part in parts)
+                else "other"
+            ),
+            "movement_ids": list(dict.fromkeys(
+                movement_id for part in parts for movement_id in part.get("movement_ids") or []
+            )),
+            "realized_proceeds_eur": sale_net,
+            "pending_received_cards": received_in_trade,
+            "has_unknown_proceeds": sale_net is None,
+            "is_complete": not received_in_trade and sale_net is not None,
+            "notes": notes,
+            "joint_parts": parts,
+            "joint_missing_count": missing,
+        })
+        joint_by_first_index[min(indexes)] = joint
+        merged_indexes.update(indexes)
+
+    result = []
+    for index, cycle in enumerate(cycles):
+        if index in joint_by_first_index:
+            result.append(joint_by_first_index[index])
+        elif index not in merged_indexes:
+            result.append(cycle)
+    return result
+
+
 def build_trade_cycles(movements: list[dict]) -> list[dict]:
     """Empareja compras y ventas, priorizando la carta exacta y la cercanía temporal."""
     acquisitions: list[dict] = []
@@ -1425,7 +1522,7 @@ def build_trade_cycles(movements: list[dict]) -> list[dict]:
             names = ", ".join(card.get("player") or "Carta" for card in received_in_trade)
             notes.append(f"El intercambio incluyó recibir {names}")
         if disposal["sent_count"] > 1:
-            notes.append("Venta conjunta: no se puede repartir el importe con precisión entre las cartas")
+            notes.append(JOINT_SALE_NOTE)
         if purchase_cost is None:
             notes.append("Coste de adquisición no determinable porque la carta llegó en un intercambio o lote")
 
@@ -1467,10 +1564,23 @@ def build_trade_cycles(movements: list[dict]) -> list[dict]:
             "has_unknown_proceeds": sale_net is None,
             "is_complete": not received_in_trade and sale_net is not None,
             "notes": notes,
+            "sent_count": disposal["sent_count"],
+            "sale_cash_direction": movement.get("cash_direction") or movement.get("direction"),
         })
+
+    cycles = _merge_joint_disposals(cycles)
 
     child_cycle_by_origin: dict[tuple[str, str], int] = {}
     for index, cycle in enumerate(cycles):
+        for part in cycle.get("joint_parts") or []:
+            if not part.get("exact_card"):
+                continue
+            part_movement_id = str((part.get("purchase") or {}).get("id") or "")
+            part_asset_id = str((part.get("purchase_card") or {}).get("asset_id") or "")
+            if part_movement_id and part_asset_id:
+                child_cycle_by_origin[(part_movement_id, part_asset_id)] = index
+        if cycle.get("joint_parts"):
+            continue
         # A downstream sale belongs to the original operation only when the exact
         # card received in the trade is the one disposed of later. Player-level
         # fallback matching is useful for standalone summaries, but would

@@ -2181,3 +2181,6 @@ body.modal-open { overflow: hidden; }
   .opportunity-team-choice img, .opportunity-team-fallback { width: 35px; height: 35px; }
   .opportunity-team-choice.is-depor img { width: 38px; height: 38px; }
 }
+.movement-joint-cards { display: grid; gap: .4rem; }
+.movement-joint-cards > b { color: var(--muted); font-size: .62rem; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
+.cycle-joint-purchases > small b { color: var(--ink, inherit); font-weight: 700; }
