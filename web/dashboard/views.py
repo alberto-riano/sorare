@@ -161,7 +161,7 @@ def lineup_helper(request):
         except ValueError:
             starter_min = 0
         try:
-            lineup_count = min(max(int(request.POST.get("lineup_count") or 4), 1), 6)
+            lineup_count = min(max(int(request.POST.get("lineup_count") or 4), 1), 4)
         except ValueError:
             lineup_count = 4
         if action != "refresh":

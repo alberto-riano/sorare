@@ -341,7 +341,11 @@
         chosen[String(card.asset_id)] = card;
         syncSelected();
         drawSelected(position);
-        drawResults(position);
+        // Tras elegir, el buscador se pliega y se vacía: la siguiente
+        // búsqueda empieza de cero.
+        input.value = "";
+        box.innerHTML = "";
+        input.blur();
       };
       box.appendChild(row);
     });
@@ -369,25 +373,43 @@
       if (!lane.contains(event.target)) document.getElementById("results-" + position).innerHTML = "";
     });
   });
-  // Número de alineaciones a proponer (1-6); se recuerda entre visitas.
+  // Número de alineaciones a proponer (1-4) como botones segmentados;
+  // se recuerda entre visitas.
+  var MAX_LINEUPS = 4;
   var generateButton = document.querySelector('button[name="action"][value="generate"]');
   if (generateButton) {
-    var countSelect = document.createElement("select");
-    countSelect.name = "lineup_count";
-    countSelect.className = "lh-count";
-    countSelect.setAttribute("aria-label", "Número de alineaciones");
-    for (var count = 1; count <= 6; count += 1) {
-      countSelect.add(new Option(count + (count === 1 ? " alineación" : " alineaciones"), String(count)));
-    }
-    countSelect.value = "4";
+    var selectedCount = 4;
     try {
-      var savedCount = localStorage.getItem("lineupCount");
-      if (savedCount && Number(savedCount) >= 1 && Number(savedCount) <= 6) countSelect.value = savedCount;
+      var savedCount = Number(localStorage.getItem("lineupCount"));
+      // Valores guardados de cuando se permitían hasta 6 se recortan a 4.
+      if (savedCount >= 1) selectedCount = Math.min(savedCount, MAX_LINEUPS);
     } catch (error) {}
-    countSelect.addEventListener("change", function () {
-      try { localStorage.setItem("lineupCount", countSelect.value); } catch (error) {}
-    });
-    generateButton.before(countSelect);
+    var countGroup = document.createElement("div");
+    countGroup.className = "lh-count";
+    countGroup.setAttribute("role", "radiogroup");
+    countGroup.setAttribute("aria-label", "Número de alineaciones");
+    countGroup.title = "Número de alineaciones a proponer";
+    var countIcon = document.createElement("i");
+    countIcon.className = "fas fa-layer-group";
+    countIcon.setAttribute("aria-hidden", "true");
+    countGroup.appendChild(countIcon);
+    for (var count = 1; count <= MAX_LINEUPS; count += 1) {
+      var option = document.createElement("label");
+      var radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = "lineup_count";
+      radio.value = String(count);
+      radio.checked = count === selectedCount;
+      radio.setAttribute("aria-label", count + (count === 1 ? " alineación" : " alineaciones"));
+      radio.addEventListener("change", function (event) {
+        try { localStorage.setItem("lineupCount", event.target.value); } catch (error) {}
+      });
+      var face = document.createElement("span");
+      face.textContent = String(count);
+      option.append(radio, face);
+      countGroup.appendChild(option);
+    }
+    generateButton.before(countGroup);
   }
   var clearButton = document.getElementById("clearCandidates");
   if (clearButton) {
