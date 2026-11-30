@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 import renovar_token  # noqa: E402
+from sorare_utils import redact_secrets  # noqa: E402
 
 STATE_PATH = ROOT / "output" / "token_alert_state.json"
 SORARE_API_URL = "https://api.sorare.com/graphql"
@@ -199,7 +200,7 @@ def main() -> int:
     try:
         return run(dry_run=args.dry_run)
     except Exception as exc:  # noqa: BLE001 - que el timer deje rastro sin romper
-        print(f"Error comprobando el token: {exc}", file=sys.stderr)
+        print(f"Error comprobando el token: {redact_secrets(exc)}", file=sys.stderr)
         return 1
 
 
