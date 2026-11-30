@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "web"))
 
 from sorare_utils import (  # noqa: E402
     build_headers, fetch_exchange_rates, get_live_single_sale_offers,
-    graphql_request, read_config, to_eur_cents,
+    graphql_request, read_config, redact_secrets, to_eur_cents,
 )
 from web_services.config_files import DEFAULT_TELEGRAM_SETTINGS, parse_key_value_file  # noqa: E402
 from web_services.opportunity_market import (  # noqa: E402
@@ -37,6 +37,10 @@ OVERLAP_MINUTES = 3
 MAX_HISTORY_DAYS = 45
 REQUEST_INTERVAL_SECONDS = 1.05
 REPEAT_ALERT_WINDOW = timedelta(hours=48)
+# Si una ejecución falla, la siguiente no recupera más de este margen. Pedir
+# días enteros de anuncios agota la memoria del servidor (1 GB) y el proceso
+# muere antes de guardar, con lo que nunca se recupera.
+MAX_LOOKBACK = timedelta(hours=3)
 
 RECENT_LISTINGS_QUERY = """
 query RecentMarketListings($updatedAfter: ISO8601DateTime!, $first: Int!, $after: String) {
@@ -116,14 +120,22 @@ def _opportunity_context():
     return rows, ratio, ratio_source
 
 
-def _fetch_recent_listings(headers, updated_after):
-    rows, cursor = [], None
+def _fetch_recent_listings(headers, updated_after, keep=None, stats=None):
+    """Descarga los anuncios recientes conservando solo los que pasan ``keep``.
+
+    Se filtra página a página para no tener miles de anuncios en memoria.
+    """
+    rows, cursor, scanned = [], None, 0
     while True:
         data = graphql_request(RECENT_LISTINGS_QUERY, {
             "updatedAfter": updated_after.isoformat(), "first": 50, "after": cursor,
         }, headers=headers)
         connection = (data.get("tokens") or {}).get("liveSingleSaleOffers") or {}
-        rows.extend(connection.get("nodes") or [])
+        nodes = connection.get("nodes") or []
+        scanned += len(nodes)
+        if stats is not None:
+            stats["scanned"] = scanned
+        rows.extend(node for node in nodes if keep is None or keep(node))
         page_info = connection.get("pageInfo") or {}
         if not page_info.get("hasNextPage"):
             break
@@ -345,14 +357,18 @@ def run(*, dry_run=False, now=None):
     settings_changed = state.get("settings_signature") not in (None, settings_signature)
     last_run = _parse_date(state.get("last_run_at"))
     updated_after = (last_run - timedelta(minutes=OVERLAP_MINUTES)) if last_run else (now - timedelta(minutes=POLL_INTERVAL_MINUTES + OVERLAP_MINUTES))
-    updated_after = max(updated_after, now - timedelta(days=8))
+    updated_after = max(updated_after, now - MAX_LOOKBACK)
 
     opportunity_rows, ratio, ratio_source = _opportunity_context()
     config = read_config()
     premium_ready = bargain_enabled and bool(config.get("TELEGRAM_BARGAIN_CHAT_ID"))
     headers = build_headers(config)
     rates = fetch_exchange_rates()
-    offers = _fetch_recent_listings(headers, updated_after)
+    fetch_stats = {}
+    offers = _fetch_recent_listings(
+        headers, updated_after, keep=lambda offer: _matching_listing(offer, opportunity_rows), stats=fetch_stats,
+    )
+    offers_scanned = fetch_stats.get("scanned", len(offers))
     candidates = [offer for offer in offers if _matching_listing(offer, opportunity_rows)]
     seen = {} if settings_changed else state.setdefault("seen", {})
     pending = state.setdefault("pending", {})
@@ -457,8 +473,8 @@ def run(*, dry_run=False, now=None):
         except Exception as exc:
             failures += 1
             pending[version_key] = candidate
-            errors.append(str(exc)[:180])
-            evaluations.append({"player": player, "decision": "Error al valorar", "error": str(exc)[:180]})
+            errors.append(redact_secrets(exc)[:180])
+            evaluations.append({"player": player, "decision": "Error al valorar", "error": redact_secrets(exc)[:180]})
         time.sleep(REQUEST_INTERVAL_SECONDS)
 
     cutoff = now - timedelta(days=9)
@@ -474,7 +490,7 @@ def run(*, dry_run=False, now=None):
     }
     state.update({
         "settings_signature": settings_signature,
-        "last_run_at": now.isoformat(), "last_result": "partial" if failures else "ok", "offers_scanned": len(offers),
+        "last_run_at": now.isoformat(), "last_result": "partial" if failures else "ok", "offers_scanned": offers_scanned,
         "new_candidates": len(new_candidates), "evaluated_count": evaluated, "valued_count": valued,
         "filtered_count": filtered, "below_threshold_count": below_threshold, "alerts_sent": sent,
         "bargain_alerts_sent": bargain_sent,
@@ -484,7 +500,7 @@ def run(*, dry_run=False, now=None):
     })
     if not dry_run:
         _save_state(state)
-    print(f"{len(offers)} ofertas recientes; {len(new_candidates)} Rare nuevas/modificadas; {valued} valoradas; {sent} avisos {'simulados' if dry_run else 'enviados'}; {failures} pendientes.")
+    print(f"{offers_scanned} ofertas recientes; {len(new_candidates)} Rare nuevas/modificadas; {valued} valoradas; {sent} avisos {'simulados' if dry_run else 'enviados'}; {failures} pendientes.")
     return 0
 
 
@@ -498,11 +514,11 @@ def main():
         if not args.dry_run:
             try:
                 state = _load_state()
-                state.update({"last_error_at": datetime.now(timezone.utc).isoformat(), "last_result": "error", "last_error": str(exc)[:500]})
+                state.update({"last_error_at": datetime.now(timezone.utc).isoformat(), "last_result": "error", "last_error": redact_secrets(exc)[:500]})
                 _save_state(state)
             except Exception:
                 pass
-        print(f"Error en alertas de nuevas ventas: {exc}", file=sys.stderr)
+        print(f"Error en alertas de nuevas ventas: {redact_secrets(exc)}", file=sys.stderr)
         return 1
 
 

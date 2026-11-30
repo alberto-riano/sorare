@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from listar_subastas import load_auction_cache  # noqa: E402
-from sorare_utils import build_headers, graphql_request, read_config, to_eur_cents  # noqa: E402
+from sorare_utils import build_headers, graphql_request, read_config, redact_secrets, to_eur_cents  # noqa: E402
 from web_services.config_files import DEFAULT_TELEGRAM_SETTINGS, parse_key_value_file  # noqa: E402
 from web_services.opportunity_market import (  # noqa: E402
     FALLBACK_RARE_RATIO, estimate_fair_value, limited_floor_cap, robust_sales_reference,
@@ -411,12 +411,12 @@ def main():
             state = _load_state()
             state.update({
                 "last_run_at": datetime.now(timezone.utc).isoformat(),
-                "last_result": "error", "last_error": str(exc)[:500],
+                "last_result": "error", "last_error": redact_secrets(exc)[:500],
             })
             _save_state(state)
         except Exception:
             pass
-        print(f"Error en alertas de subasta: {exc}", file=sys.stderr)
+        print(f"Error en alertas de subasta: {redact_secrets(exc)}", file=sys.stderr)
         return 1
 
 

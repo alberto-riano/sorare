@@ -18,6 +18,8 @@ User=$SERVICE_USER
 WorkingDirectory=$PROJECT_DIR
 EnvironmentFile=$ENV_FILE
 ExecStart=$VENV_DIR/bin/python $PROJECT_DIR/src/market_listing_alert.py
+MemoryMax=300M
+TimeoutStartSec=20min
 Nice=10
 EOF
 

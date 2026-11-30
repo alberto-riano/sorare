@@ -212,3 +212,27 @@ class MarketListingAlertTests(SimpleTestCase):
             with patch.object(market_listing_alert, "STATE_PATH", Path(temporary) / "state.json"):
                 self.assertEqual(market_listing_alert.run(now=NOW), 0)
         send.assert_not_called()
+
+
+class MarketListingFetchLimitsTests(SimpleTestCase):
+    def test_fetch_keeps_only_matching_offers_page_by_page(self):
+        pages = [
+            {"tokens": {"liveSingleSaleOffers": {"nodes": [{"id": "1"}, {"id": "2"}], "pageInfo": {"hasNextPage": True, "endCursor": "c"}}}},
+            {"tokens": {"liveSingleSaleOffers": {"nodes": [{"id": "3"}], "pageInfo": {"hasNextPage": False}}}},
+        ]
+        stats = {}
+        with patch("market_listing_alert.graphql_request", side_effect=pages), patch("market_listing_alert.time.sleep"):
+            rows = market_listing_alert._fetch_recent_listings(
+                {}, datetime.now(ZoneInfo("UTC")), keep=lambda offer: offer["id"] != "2", stats=stats,
+            )
+        self.assertEqual([row["id"] for row in rows], ["1", "3"])
+        self.assertEqual(stats["scanned"], 3)
+
+    def test_old_last_run_does_not_fetch_days_of_listings(self):
+        self.assertLessEqual(market_listing_alert.MAX_LOOKBACK, timedelta(hours=6))
+
+    def test_errors_never_store_the_telegram_bot_token(self):
+        from sorare_utils import redact_secrets
+        text = redact_secrets("502 for url: https://api.telegram.org/bot123456:AAH-secret_x/sendMessage")
+        self.assertNotIn("AAH-secret_x", text)
+        self.assertIn("bot<oculto>", text)

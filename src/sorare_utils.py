@@ -19,6 +19,14 @@ DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '
 # Configuración y autenticación
 # ---------------------------------------------------------------------------
 
+_TELEGRAM_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+
+
+def redact_secrets(text):
+    """Oculta el token del bot de Telegram en mensajes de error antes de guardarlos."""
+    return _TELEGRAM_TOKEN_RE.sub("bot<oculto>", str(text))
+
+
 def read_config(config_path=None):
     """Lee las variables del archivo config.txt."""
     if config_path is None:
