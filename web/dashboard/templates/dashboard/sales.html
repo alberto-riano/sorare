@@ -22,6 +22,11 @@
     </div>
   </section>
 
+  <nav class="sales-section-tabs reveal" aria-label="Sección de ventas">
+    <a href="{% url 'sales_workbench' %}" class="is-active" aria-current="page"><i class="fas fa-tags"></i> Mis cartas</a>
+    <a href="{% url 'sale_proposals' %}"><i class="fas fa-wand-magic-sparkles"></i> Calcular propuestas</a>
+  </nav>
+
   <section class="panel sales-toolbar reveal">
     <div class="sales-rarity-tabs" aria-label="Rareza">
       <a href="?rarity=limited" class="sales-rarity rarity-limited {% if selected_rarity == 'limited' %}is-active{% endif %}"><i class="fas fa-gem"></i> Amarillas</a>

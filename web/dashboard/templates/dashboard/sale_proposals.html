@@ -1,0 +1,150 @@
+{% extends 'dashboard/base.html' %}
+
+{% block title %}Propuestas de venta | Sorare{% endblock %}
+
+{% block content %}
+<div class="sales-page proposals-page">
+  <section class="panel sales-market-head reveal">
+    <div>
+      <p class="kicker">Mis cartas</p>
+      <h1><i class="fas fa-wand-magic-sparkles"></i> Propuestas de venta</h1>
+      <p>Revisa todas tus cartas In-Season y te dice cuáles merece la pena vender y a qué precio. Solo calcula: no pone nada a la venta.</p>
+    </div>
+    <div class="sales-sync-box">
+      {% if latest %}
+        <span>Último cálculo</span>
+        <strong>{{ latest.finished_at|date:'d/m/Y H:i' }}</strong>
+        <small>{{ total_cards }} cartas In-Season analizadas</small>
+      {% else %}
+        <span>Sin propuestas todavía</span>
+        <small>Pulsa «Calcular propuestas» para empezar.</small>
+      {% endif %}
+    </div>
+  </section>
+
+  <nav class="sales-section-tabs reveal" aria-label="Sección de ventas">
+    <a href="{% url 'sales_workbench' %}"><i class="fas fa-tags"></i> Mis cartas</a>
+    <a href="{% url 'sale_proposals' %}" class="is-active" aria-current="page"><i class="fas fa-wand-magic-sparkles"></i> Calcular propuestas</a>
+  </nav>
+
+  <section class="panel sales-toolbar reveal">
+    <div class="sales-rarity-tabs" aria-label="Rareza">
+      <a href="?{% if selected_verdict %}verdict={{ selected_verdict }}{% endif %}" class="sales-rarity {% if not selected_rarity %}is-active{% endif %}"><i class="fas fa-layer-group"></i> Todas</a>
+      <a href="?rarity=limited{% if selected_verdict %}&verdict={{ selected_verdict }}{% endif %}" class="sales-rarity rarity-limited {% if selected_rarity == 'limited' %}is-active{% endif %}"><i class="fas fa-gem"></i> Amarillas</a>
+      <a href="?rarity=rare{% if selected_verdict %}&verdict={{ selected_verdict }}{% endif %}" class="sales-rarity rarity-rare {% if selected_rarity == 'rare' %}is-active{% endif %}"><i class="fas fa-gem"></i> Rojas</a>
+      <a href="?rarity=super_rare{% if selected_verdict %}&verdict={{ selected_verdict }}{% endif %}" class="sales-rarity rarity-super {% if selected_rarity == 'super_rare' %}is-active{% endif %}"><i class="fas fa-gem"></i> Azules</a>
+    </div>
+    <div class="btn-row sales-toolbar-actions">
+      <button class="btn btn-accent" type="button" id="calculateProposals" {% if active_job %}disabled{% endif %}>
+        <i class="fas {% if active_job %}fa-arrows-rotate fa-spin{% else %}fa-calculator{% endif %}"></i>
+        <span>{% if active_job %}Calculando…{% else %}Calcular propuestas{% endif %}</span>
+      </button>
+    </div>
+    <div class="sales-refresh-progress" id="proposalProgress" {% if not active_job %}hidden{% endif %}>
+      <div><strong id="proposalPercent">{{ active_job_payload.percent|default:0 }}%</strong><span id="proposalText">{{ active_job.progress_label|default:'Preparando cálculo…' }}</span></div>
+      <div class="sales-progress-track"><span id="proposalBar" style="width:{{ active_job_payload.percent|default:0 }}%"></span></div>
+    </div>
+    {% if last_failed and not active_job %}<p class="proposal-error" id="proposalError"><i class="fas fa-circle-exclamation"></i> {{ last_failed.error }}</p>{% else %}<p class="proposal-error" id="proposalError" hidden></p>{% endif %}
+  </section>
+
+  {% if latest %}
+  <section class="panel sales-results reveal">
+    <div class="table-head">
+      <div><p class="kicker">Resultado</p><h2><i class="fas fa-list-check"></i> {{ cards|length }} cartas</h2></div>
+      <div class="proposal-verdicts" aria-label="Veredicto">
+        <a href="?{% if selected_rarity %}rarity={{ selected_rarity }}{% endif %}" class="proposal-chip {% if not selected_verdict %}is-active{% endif %}">Todas <b>{{ total_cards }}</b></a>
+        {% for value, label, count in verdicts %}
+          <a href="?verdict={{ value }}{% if selected_rarity %}&rarity={{ selected_rarity }}{% endif %}" class="proposal-chip verdict-{{ value }} {% if selected_verdict == value %}is-active{% endif %}">{{ label }} <b>{{ count }}</b></a>
+        {% endfor %}
+      </div>
+    </div>
+    {% if latest.failed_players %}<p class="proposal-warning"><i class="fas fa-triangle-exclamation"></i> No se pudo consultar el mercado de: {{ latest.failed_players|join:', ' }}.</p>{% endif %}
+
+    <div class="table-wrap sales-table-wrap">
+      <table class="data-table sales-table proposals-table">
+        <thead><tr><th>Jugador</th><th>Rareza</th><th>Nivel</th><th>1.<sup>er</sup> dueño</th><th>Suelo actual</th><th>Rareza inferior</th><th>Compra</th><th>Precio propuesto</th><th>Veredicto</th></tr></thead>
+        <tbody>
+          {% for card in cards %}
+          <tr class="proposal-row verdict-{{ card.verdict }}">
+            <td><div class="sales-player">{% if card.player_picture_url %}<img src="{{ card.player_picture_url }}" alt="" loading="lazy">{% else %}<span class="sales-avatar"><i class="fas fa-user"></i></span>{% endif %}<div><strong>{{ card.player }}</strong><small>{{ card.team }} · #{{ card.serial_number|default:'-' }}</small></div></div></td>
+            <td><span class="direct-rarity rarity-{{ card.rarity }}">{{ card.rarity_label }}</span></td>
+            <td>{{ card.grade }}</td>
+            <td>{% if card.first_owner == True %}<span class="proposal-flag is-bad">Sí</span>{% elif card.first_owner == False %}<span class="proposal-flag is-good">No</span>{% else %}<span class="proposal-flag">?</span>{% endif %}</td>
+            <td>{% if card.floor != None %}{{ card.floor|floatformat:2 }} €<small>{{ card.floor_count }} a la venta</small>{% else %}—{% endif %}</td>
+            <td>{% if card.reference_rarity %}{% if card.reference_floor != None %}{{ card.reference_floor|floatformat:2 }} €<small>{{ card.reference_label }}{% if card.multiple != None %} · {{ card.multiple|floatformat:1 }}×{% endif %}</small>{% else %}—<small>{{ card.reference_label }}</small>{% endif %}{% else %}<small>No aplica</small>{% endif %}</td>
+            <td>{% if card.purchase_eur %}{{ card.purchase_eur|floatformat:2 }} €{% else %}—{% endif %}</td>
+            <td>{% if card.proposed_price != None and card.verdict != 'blocked' %}<strong class="proposal-price">{{ card.proposed_price|floatformat:2 }} €</strong>{% else %}—{% endif %}</td>
+            <td>
+              <details class="proposal-reasons">
+                <summary><span class="proposal-verdict verdict-{{ card.verdict }}">{{ card.verdict_label }}</span>{% if card.verdict != 'blocked' and card.verdict != 'no_data' %}<small>{% if card.score > 0 %}+{% endif %}{{ card.score }} pts</small>{% endif %}</summary>
+                <ul>{% for reason in card.reasons %}<li><b class="{% if reason.points > 0 %}is-good{% elif reason.points < 0 %}is-bad{% endif %}">{% if reason.points > 0 %}+{% endif %}{{ reason.points }}</b> {{ reason.text }}</li>{% endfor %}</ul>
+              </details>
+            </td>
+          </tr>
+          {% empty %}<tr><td colspan="9" class="sales-empty">No hay cartas con estos filtros.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <details class="proposal-rules">
+      <summary><i class="fas fa-circle-info"></i> Cómo se calcula</summary>
+      <ul>
+        <li><b>Precio propuesto:</b> un 3 % por debajo de la carta In-Season más barata de su rareza (sin contar las tuyas). Si nadie más la vende, 5 veces el suelo de la rareza inferior.</li>
+        <li><b>Rareza inferior</b> (rojas y azules): compara el suelo con el de la rareza inferior (amarilla para rojas, roja para azules). Desde 6× suma 3 puntos, desde 4,5× suma 2 y desde 3,5× suma 1. Por debajo de 3,5× resta 2.</li>
+        <li><b>Nivel:</b> nivel 0 o 1 suma 1, nivel 2 o 3 no cuenta, nivel 4 o 5 resta 1 y desde nivel 6 resta 2.</li>
+        <li><b>Primer dueño:</b> si lo eres, resta 2; si no lo eres, suma 1.</li>
+        <li><b>Compra:</b> si consta en el historial lo que pagaste, vender por debajo resta 1 y ganar un 25 % o más suma 1.</li>
+        <li><b>Veredicto:</b> 2 puntos o más es «Vender», 0 o 1 es «Dudosa» y por debajo de 0 es «No vender».</li>
+      </ul>
+    </details>
+  </section>
+  {% else %}
+  <section class="panel sales-empty-state reveal"><i class="fas fa-wand-magic-sparkles"></i><h2>Aún no hay propuestas</h2><p>Pulsa «Calcular propuestas». Revisa tus cartas In-Season de todas las rarezas y el mercado de cada jugador. Tarda unos minutos y sigue en segundo plano aunque cambies de pantalla.</p></section>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  var csrf = '{{ csrf_token }}';
+  var button = document.getElementById('calculateProposals');
+  var progress = document.getElementById('proposalProgress');
+  var errorBox = document.getElementById('proposalError');
+  var jobId = {{ active_job.id|default:'null' }};
+
+  function setRunning(running) {
+    button.disabled = running;
+    button.querySelector('i').className = 'fas ' + (running ? 'fa-arrows-rotate fa-spin' : 'fa-calculator');
+    button.querySelector('span').textContent = running ? 'Calculando…' : 'Calcular propuestas';
+    progress.hidden = !running;
+  }
+  function showError(message) { errorBox.hidden = false; errorBox.textContent = message; }
+  function render(job) {
+    document.getElementById('proposalPercent').textContent = (job.percent || 0) + '%';
+    document.getElementById('proposalText').textContent = job.progress_label || 'Preparando cálculo…';
+    document.getElementById('proposalBar').style.width = (job.percent || 0) + '%';
+  }
+  function poll() {
+    if (!jobId) return;
+    fetch('{% url "sale_proposals_status" %}?id=' + jobId, { credentials: 'same-origin' })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        var job = data.job; if (!job) return;
+        render(job);
+        if (job.status === 'succeeded') { location.reload(); return; }
+        if (job.status === 'failed') { setRunning(false); showError(job.error || 'No se pudieron calcular las propuestas.'); jobId = null; return; }
+        setTimeout(poll, 2000);
+      })
+      .catch(function () { setTimeout(poll, 4000); });
+  }
+  button.addEventListener('click', function () {
+    errorBox.hidden = true;
+    setRunning(true);
+    fetch('{% url "enqueue_sale_proposals" %}', { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRFToken': csrf } })
+      .then(function (response) { if (!response.ok) throw new Error(); return response.json(); })
+      .then(function (job) { jobId = job.id; render(job); poll(); })
+      .catch(function () { setRunning(false); showError('No se pudo iniciar el cálculo. Inténtalo de nuevo.'); });
+  });
+  if (jobId) poll();
+})();
+</script>
+{% endblock %}

@@ -34,7 +34,7 @@ from .models import (
     DelistBatchItem, DelistBatchJob,
     InstantPurchaseRefreshJob, InstantPurchaseSnapshot, MovementSnapshot, MovementSyncJob,
     PublicRewardSnapshot, PublicRewardSyncJob,
-    OpportunityRefreshJob, OpportunitySnapshot, SaleBatchItem, SaleBatchJob,
+    OpportunityRefreshJob, OpportunitySnapshot, SaleBatchItem, SaleBatchJob, SaleProposalJob,
     LineupInventory, LineupRefreshJob, SalesInventory, SalesRefreshJob,
 )
 
@@ -1741,6 +1741,85 @@ def sales_download_excel(request):
     workbook.save(output)
     output.seek(0)
     return FileResponse(output, as_attachment=True, filename=f"mis_cartas_{selected_rarity}.xlsx")
+
+
+SALE_PROPOSAL_VERDICTS = (
+    ("sell", "Vender"),
+    ("doubt", "Dudosas"),
+    ("keep", "No vender"),
+    ("no_data", "Sin datos"),
+    ("blocked", "No vendibles"),
+)
+
+
+def _sale_proposal_job_payload(job):
+    if not job:
+        return None
+    return {
+        "id": job.id,
+        "status": job.status,
+        "processed_count": job.processed_count,
+        "total_count": job.total_count,
+        "percent": round(job.processed_count * 100 / job.total_count) if job.total_count else 0,
+        "progress_label": job.progress_label,
+        "error": job.error,
+    }
+
+
+def sale_proposals(request):
+    active_job = SaleProposalJob.objects.filter(
+        status__in=(SaleProposalJob.Status.QUEUED, SaleProposalJob.Status.RUNNING),
+    ).order_by("-created_at").first()
+    latest = SaleProposalJob.objects.filter(status=SaleProposalJob.Status.SUCCEEDED).order_by("-finished_at").first()
+    last_failed = SaleProposalJob.objects.filter(status=SaleProposalJob.Status.FAILED).order_by("-created_at").first()
+    if last_failed and latest and last_failed.created_at < latest.created_at:
+        last_failed = None
+    cards = list(latest.cards if latest else [])
+
+    allowed_verdicts = {value for value, _label in SALE_PROPOSAL_VERDICTS}
+    selected_verdict = request.GET.get("verdict", "")
+    if selected_verdict not in allowed_verdicts:
+        selected_verdict = ""
+    selected_rarity = request.GET.get("rarity", "")
+    if selected_rarity not in {"limited", "rare", "super_rare"}:
+        selected_rarity = ""
+
+    counts = {value: 0 for value in allowed_verdicts}
+    for card in cards:
+        if not selected_rarity or card.get("rarity") == selected_rarity:
+            counts[card.get("verdict")] = counts.get(card.get("verdict"), 0) + 1
+    visible = [
+        card for card in cards
+        if (not selected_rarity or card.get("rarity") == selected_rarity)
+        and (not selected_verdict or card.get("verdict") == selected_verdict)
+    ]
+    return render(request, "dashboard/sale_proposals.html", {
+        "latest": latest,
+        "active_job": active_job,
+        "active_job_payload": _sale_proposal_job_payload(active_job),
+        "last_failed": last_failed,
+        "cards": visible,
+        "total_cards": sum(counts.values()),
+        "verdicts": [(value, label, counts.get(value, 0)) for value, label in SALE_PROPOSAL_VERDICTS],
+        "selected_verdict": selected_verdict,
+        "selected_rarity": selected_rarity,
+    })
+
+
+@require_POST
+def enqueue_sale_proposals(request):
+    active = SaleProposalJob.objects.filter(
+        status__in=(SaleProposalJob.Status.QUEUED, SaleProposalJob.Status.RUNNING),
+    ).first()
+    job = active or SaleProposalJob.objects.create(user=request.user)
+    return JsonResponse(_sale_proposal_job_payload(job), status=202)
+
+
+@require_GET
+def sale_proposals_status(request):
+    job = SaleProposalJob.objects.filter(pk=request.GET.get("id") or 0).first() if str(request.GET.get("id", "")).isdigit() else None
+    job = job or SaleProposalJob.objects.order_by("-created_at").first()
+    return JsonResponse({"job": _sale_proposal_job_payload(job)})
 
 
 @require_POST
