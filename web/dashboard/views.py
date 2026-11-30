@@ -1543,7 +1543,12 @@ def telegram_alerts(request):
         last_run = datetime.fromisoformat(str(market_alert_status.get("last_run_at") or "").replace("Z", "+00:00"))
         market_alert_status["last_run_display"] = last_run.astimezone(ZoneInfo("Europe/Madrid")).strftime("%d/%m/%Y %H:%M:%S")
     except (OSError, ValueError, TypeError):
-        market_alert_status = {}
+        pass
+    try:
+        error_at = datetime.fromisoformat(str(market_alert_status.get("last_error_at") or "").replace("Z", "+00:00"))
+        market_alert_status["last_error_display"] = error_at.astimezone(ZoneInfo("Europe/Madrid")).strftime("%d/%m/%Y %H:%M")
+    except (ValueError, TypeError):
+        pass
 
     return render(
         request,

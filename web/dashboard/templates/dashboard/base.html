@@ -75,6 +75,11 @@
   </header>
 
   <main class="page">
+    {% if token_alert %}
+      <section class="flash-list">
+        <article class="flash flash-{{ token_alert.level }} token-alert-banner"><i class="fas fa-key"></i> {{ token_alert.text }} <a href="{% url 'refresh_token' %}">Renovar token</a></article>
+      </section>
+    {% endif %}
     {% if messages %}
       <section class="flash-list">
         {% for message in messages %}

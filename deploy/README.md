@@ -105,6 +105,7 @@ Comandos útiles:
 sudo systemctl status sorare-web
 sudo systemctl status sorare-sales-worker
 sudo systemctl status sorare-market-listing-alert.timer
+sudo systemctl status sorare-token-alert.timer
 sudo systemctl status sorare-daily-movement-sync.timer
 sudo systemctl status sorare-nightly-sales-refresh.timer
 sudo journalctl -u sorare-web -n 100 --no-pager

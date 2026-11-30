@@ -526,6 +526,18 @@ textarea {
   color: var(--bad);
 }
 
+.flash-warning {
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.token-alert-banner a {
+  font-weight: 700;
+  color: inherit;
+  text-decoration: underline;
+  margin-left: 0.35rem;
+}
+
 .errors {
   color: var(--bad);
   font-size: 0.9rem;

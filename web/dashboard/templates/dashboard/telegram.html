@@ -100,6 +100,7 @@
     <div class="alert-module-footer">
       <div class="market-alert-result">
         <p class="alert-last-run"><i class="fas fa-clock-rotate-left"></i>{% if market_alert_status.last_run_display %} Última comprobación: <strong>{{ market_alert_status.last_run_display }}</strong> · {{ market_alert_status.new_candidates|default:0 }} nuevas/modificadas · {{ market_alert_status.valued_count|default:0 }} valoradas · {{ market_alert_status.alerts_sent|default:0 }} avisos{% if market_alert_status.max_saving_percent %} · mejor ahorro {{ market_alert_status.max_saving_percent }}%{% endif %}{% if market_alert_status.failure_count %} · {{ market_alert_status.failure_count }} pendientes de reintento{% endif %}{% else %} Todavía no se ha registrado ninguna comprobación.{% endif %}</p>
+        {% if market_alert_status.last_result == "error" %}<p class="alert-last-run is-error"><i class="fas fa-triangle-exclamation"></i> La última comprobación falló{% if market_alert_status.last_error_display %} ({{ market_alert_status.last_error_display }}){% endif %}: {{ market_alert_status.last_error }}</p>{% endif %}
         {% if market_alert_status.last_evaluations %}<details class="market-alert-details"><summary>Ver qué se revisó y por qué no avisó</summary><ul>{% for item in market_alert_status.last_evaluations %}<li><strong>{{ item.player }}</strong>{% if item.price %} · {{ item.price|floatformat:2 }} €{% endif %}{% if item.fair_value %} frente a {{ item.fair_value|floatformat:2 }} € ({{ item.saving_percent|floatformat:1 }}%){% endif %}: {{ item.decision }}</li>{% endfor %}</ul></details>{% endif %}
       </div>
       <div class="btn-row"><button class="btn" type="submit" name="action" value="save_only">Guardar configuración</button><button class="btn btn-accent" type="submit" name="action" value="check_market"><i class="fas fa-satellite-dish"></i> Guardar + comprobar ahora</button></div>
@@ -213,6 +214,7 @@
   .rarity-alert-option-super_rare:has(input:checked) { border-color:#2678ff; background:#eef5ff; }
   .alert-module-footer { display:flex; align-items:center; justify-content:space-between; gap:1rem; margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--line); }
   .alert-last-run { margin:0; color:var(--muted); }
+  .alert-last-run.is-error { color:var(--bad); }
   @media (max-width:720px) { .subsection-heading { align-items:flex-start; flex-direction:column; gap:.8rem; } }
   @media (max-width:720px) { .bargain-alert-settings { grid-template-columns:1fr; } .valuation-weight-grid { grid-template-columns:1fr; } }
   @media (max-width:900px) { .auction-alert-settings, .market-alert-settings { grid-template-columns:1fr 1fr; } .alert-module-footer { align-items:flex-start; flex-direction:column; } }
