@@ -5,7 +5,10 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from dashboard.management.commands.process_sales_queue import process_next_sale_proposal
-from dashboard.models import MovementSnapshot, SaleProposalJob
+import json
+import uuid
+
+from dashboard.models import MovementSnapshot, SaleBatchJob, SaleProposalJob
 from web_services.sale_proposals import (
     evaluate_card,
     market_floors,
@@ -160,7 +163,8 @@ class SaleProposalViewTests(TestCase):
 
         response = self.client.get(reverse("sale_proposals"))
         self.assertContains(response, "Vendible")
-        self.assertContains(response, "33,95 €")
+        self.assertContains(response, 'value="33,95"')
+        self.assertContains(response, "proposal-info")
         self.assertContains(response, "Guardar")
 
         filtered = self.client.get(reverse("sale_proposals"), {"verdict": "sell"})
@@ -192,3 +196,43 @@ class SaleProposalViewTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, SaleProposalJob.Status.FAILED)
         self.assertIn("Signature has expired", job.error)
+
+
+class ProposalSaleTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="burguis")
+        self.client.force_login(self.user)
+        sell = evaluate_card(_card(asset_id="a1", player="Vendible"), _floors(limited=5, rare=35))
+        locked = evaluate_card(_card(asset_id="a2", player="Bloqueada", blocked=True, blocked_reason="En lineup"), _floors())
+        self.job = SaleProposalJob.objects.create(user=self.user, status=SaleProposalJob.Status.SUCCEEDED, cards=[sell, locked])
+
+    def _post(self, sales, key=None):
+        return self.client.post(reverse("enqueue_proposal_sales"), {
+            "sales": json.dumps(sales), "confirm": "on", "request_key": str(key or uuid.uuid4()),
+        })
+
+    def test_marked_proposals_are_queued_at_the_edited_price(self):
+        key = uuid.uuid4()
+        response = self._post([{"asset_id": "a1", "euros": "31,50", "duration_days": 5}], key)
+
+        self.assertEqual(response.status_code, 202)
+        item = SaleBatchJob.objects.get().items.get()
+        self.assertEqual((item.asset_id, str(item.euros), item.duration_days, item.rarity), ("a1", "31.50", 5, "rare"))
+        self.job.refresh_from_db()
+        card = next(card for card in self.job.cards if card["asset_id"] == "a1")
+        self.assertTrue(card["blocked"])
+        self.assertEqual(card["blocked_reason"], "Enviada a la venta por 31,50 €")
+
+        again = self._post([{"asset_id": "a1", "euros": "31,50", "duration_days": 5}], key)
+        self.assertEqual(again.json()["job_id"], response.json()["job_id"])
+        self.assertEqual(SaleBatchJob.objects.count(), 1)
+
+    def test_blocked_or_unknown_cards_are_rejected(self):
+        self.assertEqual(self._post([{"asset_id": "a2", "euros": "10"}]).status_code, 409)
+        self.assertEqual(self._post([{"asset_id": "zz", "euros": "10"}]).status_code, 409)
+        self.assertEqual(self._post([{"asset_id": "a1", "euros": "0"}]).status_code, 400)
+        self.assertFalse(SaleBatchJob.objects.exists())
+
+    def test_sent_card_cannot_be_sold_twice(self):
+        self._post([{"asset_id": "a1", "euros": "30"}])
+        self.assertEqual(self._post([{"asset_id": "a1", "euros": "30"}]).status_code, 409)

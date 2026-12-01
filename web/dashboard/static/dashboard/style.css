@@ -2211,20 +2211,39 @@ body.modal-open { overflow: hidden; }
 .proposal-verdict.verdict-sell, .proposal-chip.verdict-sell.is-active { background: #dcfce7; color: #15803d; }
 .proposal-verdict.verdict-doubt, .proposal-chip.verdict-doubt.is-active { background: #fef3c7; color: #a16207; }
 .proposal-verdict.verdict-keep, .proposal-chip.verdict-keep.is-active { background: #fee2e2; color: #b91c1c; }
-.sales-table.proposals-table { min-width: 1080px; }
+.sales-table.proposals-table { min-width: 960px; }
 .proposals-table td small { display: block; color: var(--muted); font-size: .72rem; }
 .proposal-row.verdict-blocked, .proposal-row.verdict-no_data { opacity: .62; }
 .proposal-price { font-size: 1.02rem; }
 .proposal-flag { display: inline-block; min-width: 2rem; padding: .15rem .45rem; border-radius: 6px; background: #eef0f3; text-align: center; font-weight: 700; }
 .proposal-flag.is-good { background: #dcfce7; color: #15803d; }
 .proposal-flag.is-bad { background: #fee2e2; color: #b91c1c; }
-.proposal-reasons summary { display: flex; align-items: center; gap: .45rem; cursor: pointer; list-style: none; }
-.proposal-reasons summary::-webkit-details-marker { display: none; }
-.proposal-reasons summary small { display: inline; }
-.proposal-reasons ul { margin: .5rem 0 0; padding: 0; list-style: none; display: grid; gap: .25rem; min-width: 260px; font-size: .78rem; }
-.proposal-reasons li b { display: inline-block; min-width: 1.6rem; color: var(--muted); }
-.proposal-reasons li b.is-good { color: #15803d; }
-.proposal-reasons li b.is-bad { color: #b91c1c; }
 .proposal-rules { margin-top: 1rem; color: var(--muted); font-size: .85rem; }
 .proposal-rules summary { cursor: pointer; font-weight: 700; }
 .proposal-rules ul { margin: .5rem 0 0; padding-left: 1.1rem; display: grid; gap: .3rem; }
+.proposal-card-meta { display: flex; align-items: center; gap: .4rem; margin: .15rem 0 .1rem; color: var(--ink); font-size: .74rem; font-weight: 700; }
+.proposal-card-meta .direct-rarity { padding: .08rem .45rem; font-size: .68rem; }
+.proposal-price-cell { display: flex; align-items: center; gap: .5rem; }
+.proposal-price-cell .sales-price-control { max-width: 140px; }
+.proposal-info { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1.5px solid currentColor; border-radius: 50%; background: #fff; color: #64748b; font: italic 800 .78rem/1 Georgia, serif; cursor: pointer; }
+.proposal-info.verdict-sell { color: #15803d; }
+.proposal-info.verdict-doubt { color: #b45309; }
+.proposal-info.verdict-keep { color: #b91c1c; }
+.proposal-info[aria-expanded="true"] { border-color: #64748b; background: #64748b; color: #fff; }
+.proposal-info.verdict-sell[aria-expanded="true"] { border-color: #15803d; background: #15803d; }
+.proposal-info.verdict-doubt[aria-expanded="true"] { border-color: #b45309; background: #b45309; }
+.proposal-info.verdict-keep[aria-expanded="true"] { border-color: #b91c1c; background: #b91c1c; }
+.proposal-reasons-row td { background: #faf8f2; }
+.proposal-reasons-box { padding: .2rem .4rem .4rem 3.2rem; font-size: .8rem; }
+.proposal-reasons-box p { margin: 0 0 .35rem; }
+.proposal-reasons-box ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .22rem; }
+.proposal-reasons-box li b { display: inline-block; min-width: 1.7rem; color: var(--muted); }
+.proposal-reasons-box li b.is-good { color: #15803d; }
+.proposal-reasons-box li b.is-bad { color: #b91c1c; }
+.proposal-row.is-marked td { background: #f0fdf4; }
+.proposal-select { width: 18px; height: 18px; accent-color: var(--accent); }
+.proposal-summary { width: 100%; min-width: 0; margin: .5rem 0 1rem; }
+.proposal-summary tfoot th { position: static; }
+.proposal-summary th:last-child, .proposal-summary td:last-child { text-align: right; }
+.proposal-days { display: inline-grid; gap: .3rem; margin-bottom: 1rem; font-weight: 700; font-size: .85rem; }
+.proposal-days input { width: 90px; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; padding: .4rem .6rem; font: inherit; }

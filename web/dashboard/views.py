@@ -1815,6 +1815,47 @@ def enqueue_sale_proposals(request):
     return JsonResponse(_sale_proposal_job_payload(job), status=202)
 
 
+@require_POST
+def enqueue_proposal_sales(request):
+    """Pone a la venta las propuestas marcadas, al precio que haya escrito el usuario."""
+    form = BatchSaleForm(request.POST)
+    if not form.is_valid():
+        errors = form.errors.get("sales") or ["Revisa las ventas marcadas."]
+        return JsonResponse({"error": str(errors[0])}, status=400)
+    try:
+        request_key = uuid.UUID(request.POST.get("request_key", ""))
+    except ValueError:
+        return JsonResponse({"error": "La solicitud de venta no es válida."}, status=400)
+    existing = SaleBatchJob.objects.filter(user=request.user, request_key=request_key).first()
+    if existing:
+        return JsonResponse({"job_id": existing.id, "status": existing.status, "total": existing.total_count}, status=202)
+
+    latest = SaleProposalJob.objects.filter(status=SaleProposalJob.Status.SUCCEEDED).order_by("-finished_at").first()
+    if not latest:
+        return JsonResponse({"error": "Primero calcula las propuestas."}, status=409)
+    requested = form.cleaned_data["sales"]
+    cards_by_asset = {card.get("asset_id"): card for card in latest.cards if card.get("asset_id")}
+    response = _create_sale_batch(
+        request.user, request_key, requested, cards_by_asset,
+        missing_error="Una carta ya no está en las últimas propuestas. Vuelve a calcularlas.",
+    )
+    if response.status_code == 202:
+        sent = {sale["asset_id"]: sale["euros"] for sale in requested}
+        cards = latest.cards
+        for card in cards:
+            if card.get("asset_id") in sent:
+                card.update({
+                    "blocked": True,
+                    "blocked_reason": f"Enviada a la venta por {str(sent[card['asset_id']]).replace('.', ',')} €",
+                    "verdict": "blocked",
+                    "verdict_label": "No vendible",
+                    "sent_to_sale": True,
+                })
+        latest.cards = cards
+        latest.save(update_fields=("cards",))
+    return response
+
+
 @require_GET
 def sale_proposals_status(request):
     job = SaleProposalJob.objects.filter(pk=request.GET.get("id") or 0).first() if str(request.GET.get("id", "")).isdigit() else None
@@ -1831,6 +1872,39 @@ def enqueue_sales_refresh(request):
     ).first()
     job = active or SalesRefreshJob.objects.create(user=request.user, rarity=rarity)
     return JsonResponse({"job_id": job.id, "status": job.status, "rarity": rarity}, status=202)
+
+
+def _create_sale_batch(user, request_key, requested, cards_by_asset, *, missing_error="Una carta ya no está en el inventario actualizado."):
+    """Valida las cartas pedidas contra ``cards_by_asset`` y encola un lote de ventas."""
+    items = []
+    for position, sale in enumerate(requested, start=1):
+        card = cards_by_asset.get(sale["asset_id"])
+        if not card:
+            return JsonResponse({"error": missing_error}, status=409)
+        if card.get("blocked"):
+            return JsonResponse({"error": f"{card.get('player')}: {card.get('blocked_reason') or 'no se puede vender'}."}, status=409)
+        items.append((position, sale, card))
+
+    with transaction.atomic():
+        job = SaleBatchJob.objects.create(
+            user=user,
+            request_key=request_key,
+            total_count=len(items),
+        )
+        SaleBatchItem.objects.bulk_create([
+            SaleBatchItem(
+                job=job,
+                position=position,
+                asset_id=sale["asset_id"],
+                player_name=card.get("player") or "Jugador",
+                rarity=card.get("rarity") or "",
+                euros=sale["euros"],
+                minimum_offer_eur=sale["minimum_offer_eur"],
+                duration_days=sale["duration_days"],
+            )
+            for position, sale, card in items
+        ])
+    return JsonResponse({"job_id": job.id, "status": job.status, "total": job.total_count}, status=202)
 
 
 @require_POST
@@ -1854,35 +1928,7 @@ def enqueue_batch_sales(request):
         for card in inventory.cards
         if card.get("asset_id")
     }
-    items = []
-    for position, sale in enumerate(requested, start=1):
-        card = cards_by_asset.get(sale["asset_id"])
-        if not card:
-            return JsonResponse({"error": "Una carta ya no está en el inventario actualizado."}, status=409)
-        if card.get("blocked"):
-            return JsonResponse({"error": f"{card.get('player')}: {card.get('blocked_reason') or 'no se puede vender'}."}, status=409)
-        items.append((position, sale, card))
-
-    with transaction.atomic():
-        job = SaleBatchJob.objects.create(
-            user=request.user,
-            request_key=request_key,
-            total_count=len(items),
-        )
-        SaleBatchItem.objects.bulk_create([
-            SaleBatchItem(
-                job=job,
-                position=position,
-                asset_id=sale["asset_id"],
-                player_name=card.get("player") or "Jugador",
-                rarity=card.get("rarity") or "",
-                euros=sale["euros"],
-                minimum_offer_eur=sale["minimum_offer_eur"],
-                duration_days=sale["duration_days"],
-            )
-            for position, sale, card in items
-        ])
-    return JsonResponse({"job_id": job.id, "status": job.status, "total": job.total_count}, status=202)
+    return _create_sale_batch(request.user, request_key, requested, cards_by_asset)
 
 
 @require_GET

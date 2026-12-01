@@ -29,6 +29,7 @@ urlpatterns = [
     path("retirar-ventas/estado/", views.delist_jobs_status, name="delist_jobs_status"),
     path("ventas/propuestas/", views.sale_proposals, name="sale_proposals"),
     path("ventas/propuestas/calcular/", views.enqueue_sale_proposals, name="enqueue_sale_proposals"),
+    path("ventas/propuestas/vender/", views.enqueue_proposal_sales, name="enqueue_proposal_sales"),
     path("ventas/propuestas/estado/", views.sale_proposals_status, name="sale_proposals_status"),
     path("ventas/historial/", views.sales_price_history, name="sales_price_history"),
     path("movimientos/", views.movements, name="movements"),

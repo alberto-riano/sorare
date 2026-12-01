@@ -8,7 +8,7 @@
     <div>
       <p class="kicker">Mis cartas</p>
       <h1><i class="fas fa-wand-magic-sparkles"></i> Propuestas de venta</h1>
-      <p>Revisa todas tus cartas In-Season y te dice cuáles merece la pena vender y a qué precio. Solo calcula: no pone nada a la venta.</p>
+      <p>Revisa todas tus cartas In-Season y te dice cuáles merece la pena vender y a qué precio. Marca las que quieras vender, ajusta el precio y apruébalas todas juntas desde el resumen.</p>
     </div>
     <div class="sales-sync-box">
       {% if latest %}
@@ -62,26 +62,32 @@
 
     <div class="table-wrap sales-table-wrap">
       <table class="data-table sales-table proposals-table">
-        <thead><tr><th>Jugador</th><th>Rareza</th><th>Nivel</th><th>1.<sup>er</sup> dueño</th><th>Suelo actual</th><th>Rareza inferior</th><th>Compra</th><th>Precio propuesto</th><th>Veredicto</th></tr></thead>
+        <thead><tr><th><span class="sr-only">Marcar para vender</span></th><th>Jugador</th><th>1.<sup>er</sup> dueño</th><th>Suelo actual</th><th>Rareza inferior</th><th>Compra</th><th>Precio de venta</th></tr></thead>
         <tbody>
           {% for card in cards %}
-          <tr class="proposal-row verdict-{{ card.verdict }}">
-            <td><div class="sales-player">{% if card.player_picture_url %}<img src="{{ card.player_picture_url }}" alt="" loading="lazy">{% else %}<span class="sales-avatar"><i class="fas fa-user"></i></span>{% endif %}<div><strong>{{ card.player }}</strong><small>{{ card.team }} · #{{ card.serial_number|default:'-' }}</small></div></div></td>
-            <td><span class="direct-rarity rarity-{{ card.rarity }}">{{ card.rarity_label }}</span></td>
-            <td>{{ card.grade }}</td>
+          <tr class="proposal-row verdict-{{ card.verdict }}" data-asset-id="{{ card.asset_id }}" data-player="{{ card.player }}" data-rarity-label="{{ card.rarity_label }}" data-player-picture="{{ card.player_picture_url }}">
+            <td>{% if card.verdict != 'blocked' %}<input class="proposal-select" type="checkbox" aria-label="Marcar {{ card.player }} para vender">{% endif %}</td>
+            <td><div class="sales-player">{% if card.player_picture_url %}<img src="{{ card.player_picture_url }}" alt="" loading="lazy">{% else %}<span class="sales-avatar"><i class="fas fa-user"></i></span>{% endif %}<div><strong>{{ card.player }}</strong><span class="proposal-card-meta"><span class="direct-rarity rarity-{{ card.rarity }}">{{ card.rarity_label }}</span> Nivel {{ card.grade }}</span><small>{{ card.team }} · #{{ card.serial_number|default:'-' }}</small></div></div></td>
             <td>{% if card.first_owner == True %}<span class="proposal-flag is-bad">Sí</span>{% elif card.first_owner == False %}<span class="proposal-flag is-good">No</span>{% else %}<span class="proposal-flag">?</span>{% endif %}</td>
             <td>{% if card.floor != None %}{{ card.floor|floatformat:2 }} €<small>{{ card.floor_count }} a la venta</small>{% else %}—{% endif %}</td>
             <td>{% if card.reference_rarity %}{% if card.reference_floor != None %}{{ card.reference_floor|floatformat:2 }} €<small>{{ card.reference_label }}{% if card.multiple != None %} · {{ card.multiple|floatformat:1 }}×{% endif %}</small>{% else %}—<small>{{ card.reference_label }}</small>{% endif %}{% else %}<small>No aplica</small>{% endif %}</td>
             <td>{% if card.purchase_eur %}{{ card.purchase_eur|floatformat:2 }} €{% else %}—{% endif %}</td>
-            <td>{% if card.proposed_price != None and card.verdict != 'blocked' %}<strong class="proposal-price">{{ card.proposed_price|floatformat:2 }} €</strong>{% else %}—{% endif %}</td>
             <td>
-              <details class="proposal-reasons">
-                <summary><span class="proposal-verdict verdict-{{ card.verdict }}">{{ card.verdict_label }}</span>{% if card.verdict != 'blocked' and card.verdict != 'no_data' %}<small>{% if card.score > 0 %}+{% endif %}{{ card.score }} pts</small>{% endif %}</summary>
-                <ul>{% for reason in card.reasons %}<li><b class="{% if reason.points > 0 %}is-good{% elif reason.points < 0 %}is-bad{% endif %}">{% if reason.points > 0 %}+{% endif %}{{ reason.points }}</b> {{ reason.text }}</li>{% endfor %}</ul>
-              </details>
+              <div class="proposal-price-cell">
+                {% if card.verdict == 'blocked' %}<span class="sales-blocked"><i class="fas fa-lock"></i> {{ card.blocked_reason }}</span>
+                {% elif card.proposed_price != None %}<div class="sales-price-control"><span>€</span><input class="proposal-price-input" inputmode="decimal" type="text" value="{{ card.proposed_price|floatformat:2 }}" data-proposed="{{ card.proposed_price|floatformat:2 }}" aria-label="Precio de venta de {{ card.player }}"></div>
+                {% else %}<div class="sales-price-control"><span>€</span><input class="proposal-price-input" inputmode="decimal" type="text" value="" placeholder="0,00" aria-label="Precio de venta de {{ card.player }}"></div>{% endif %}
+                <button type="button" class="proposal-info verdict-{{ card.verdict }}" aria-expanded="false" aria-controls="reasons-{{ forloop.counter }}" title="{{ card.verdict_label }}: ver por qué">i</button>
+              </div>
             </td>
           </tr>
-          {% empty %}<tr><td colspan="9" class="sales-empty">No hay cartas con estos filtros.</td></tr>{% endfor %}
+          <tr class="proposal-reasons-row" id="reasons-{{ forloop.counter }}" hidden><td colspan="7">
+            <div class="proposal-reasons-box">
+              <p><span class="proposal-verdict verdict-{{ card.verdict }}">{{ card.verdict_label }}</span>{% if card.verdict != 'blocked' and card.verdict != 'no_data' %} <small>{% if card.score > 0 %}+{% endif %}{{ card.score }} puntos</small>{% endif %}</p>
+              <ul>{% for reason in card.reasons %}<li><b class="{% if reason.points > 0 %}is-good{% elif reason.points < 0 %}is-bad{% endif %}">{% if reason.points > 0 %}+{% endif %}{{ reason.points }}</b> {{ reason.text }}</li>{% endfor %}</ul>
+            </div>
+          </td></tr>
+          {% empty %}<tr><td colspan="7" class="sales-empty">No hay cartas con estos filtros.</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -98,10 +104,24 @@
       </ul>
     </details>
   </section>
+  <div class="sales-basket" id="proposalBasket" hidden><span><strong id="proposalCount">0</strong> marcadas · <strong id="proposalTotal">0,00 €</strong></span><button class="btn btn-accent" type="button" id="reviewProposals"><i class="fas fa-list-check"></i> Ver resumen</button></div>
   {% else %}
   <section class="panel sales-empty-state reveal"><i class="fas fa-wand-magic-sparkles"></i><h2>Aún no hay propuestas</h2><p>Pulsa «Calcular propuestas». Revisa tus cartas In-Season de todas las rarezas y el mercado de cada jugador. Tarda unos minutos y sigue en segundo plano aunque cambies de pantalla.</p></section>
   {% endif %}
 </div>
+
+<div class="sales-modal" id="proposalModal" hidden>
+  <div class="sales-modal-backdrop" data-close-modal></div>
+  <section class="sales-modal-card" role="dialog" aria-modal="true" aria-labelledby="proposalModalTitle">
+    <button class="sales-modal-close" type="button" data-close-modal aria-label="Cerrar">×</button>
+    <h2 id="proposalModalTitle"><i class="fas fa-shield-halved"></i> Resumen de ventas</h2>
+    <p>Si lo apruebas, se pondrán todas a la venta en Sorare al precio indicado.</p>
+    <table class="data-table proposal-summary"><thead><tr><th>Jugador</th><th>Rareza</th><th>Precio</th></tr></thead><tbody id="proposalSummary"></tbody><tfoot><tr><th colspan="2">Total</th><th id="proposalSummaryTotal"></th></tr></tfoot></table>
+    <label class="proposal-days"><span>Días a la venta</span><input id="proposalDays" type="number" min="1" max="30" value="7"></label>
+    <div class="btn-row sales-modal-actions"><button class="btn btn-secondary" type="button" data-close-modal>Volver</button><button class="btn btn-accent" type="button" id="confirmProposals"><i class="fas fa-tags"></i> Aprobar y poner a la venta</button></div>
+  </section>
+</div>
+<div class="sales-toasts" id="proposalToasts" aria-live="polite"></div>
 
 <script>
 (function () {
@@ -145,6 +165,94 @@
       .catch(function () { setRunning(false); showError('No se pudo iniciar el cálculo. Inténtalo de nuevo.'); });
   });
   if (jobId) poll();
+  // --- Marcar propuestas y venderlas ---
+  var draftKey = 'sorare.proposals.draft.{{ latest.id|default:0 }}';
+  var pendingKey = 'sorare.sales.pendingJobs';
+  var drafts = {};
+  try { drafts = JSON.parse(sessionStorage.getItem(draftKey) || '{}'); } catch (_) {}
+  function saveDrafts() { try { sessionStorage.setItem(draftKey, JSON.stringify(drafts)); } catch (_) {} }
+  function toNumber(value) { return Number(String(value || '').replace(',', '.')); }
+  function money(value) { return value.toFixed(2).replace('.', ',') + ' €'; }
+  function rows() { return Array.from(document.querySelectorAll('.proposal-row')).filter(function (row) { return row.querySelector('.proposal-select'); }); }
+  function markedRows() { return rows().filter(function (row) { return row.querySelector('.proposal-select').checked; }); }
+  function updateBasket() {
+    var marked = markedRows(), total = marked.reduce(function (sum, row) { return sum + (toNumber(row.querySelector('.proposal-price-input').value) || 0); }, 0);
+    var basket = document.getElementById('proposalBasket'); if (!basket) return;
+    basket.hidden = !marked.length;
+    document.getElementById('proposalCount').textContent = marked.length;
+    document.getElementById('proposalTotal').textContent = money(total);
+  }
+  rows().forEach(function (row) {
+    var asset = row.dataset.assetId, box = row.querySelector('.proposal-select'), price = row.querySelector('.proposal-price-input');
+    if (drafts[asset]) { if (drafts[asset].price) price.value = drafts[asset].price; box.checked = Boolean(drafts[asset].marked); }
+    row.classList.toggle('is-marked', box.checked);
+    function persist() { drafts[asset] = { price: price.value, marked: box.checked }; saveDrafts(); row.classList.toggle('is-marked', box.checked); updateBasket(); }
+    box.addEventListener('change', persist);
+    price.addEventListener('input', function () { price.value = price.value.replace(/[^0-9.,]/g, ''); persist(); });
+  });
+  updateBasket();
+  document.querySelectorAll('.proposal-info').forEach(function (info) {
+    info.addEventListener('click', function () {
+      var target = document.getElementById(info.getAttribute('aria-controls')), open = info.getAttribute('aria-expanded') === 'true';
+      info.setAttribute('aria-expanded', open ? 'false' : 'true'); target.hidden = open;
+    });
+  });
+
+  var modal = document.getElementById('proposalModal');
+  function closeModal() { modal.hidden = true; document.body.classList.remove('modal-open'); }
+  document.querySelectorAll('#proposalModal [data-close-modal]').forEach(function (el) { el.addEventListener('click', closeModal); });
+  function showToast(kind, title, detail) { var toast = document.createElement('article'); toast.className = 'sales-toast is-' + kind; toast.innerHTML = '<i class="fas ' + (kind === 'error' ? 'fa-circle-exclamation' : kind === 'success' ? 'fa-circle-check' : 'fa-spinner fa-spin') + '"></i><div><strong></strong><p></p></div><button>×</button>'; toast.querySelector('strong').textContent = title; toast.querySelector('p').textContent = detail || ''; toast.querySelector('button').onclick = function () { toast.remove(); }; document.getElementById('proposalToasts').appendChild(toast); return toast; }
+  var review = document.getElementById('reviewProposals');
+  if (review) review.addEventListener('click', function () {
+    var marked = markedRows(), invalid = marked.find(function (row) { return !(toNumber(row.querySelector('.proposal-price-input').value) > 0); });
+    if (invalid) { showToast('error', 'Revisa el precio de ' + invalid.dataset.player); invalid.querySelector('.proposal-price-input').focus(); return; }
+    var body = document.getElementById('proposalSummary'), total = 0; body.innerHTML = '';
+    marked.forEach(function (row) {
+      var value = toNumber(row.querySelector('.proposal-price-input').value); total += value;
+      var tr = document.createElement('tr'); tr.innerHTML = '<td></td><td></td><td></td>';
+      tr.children[0].textContent = row.dataset.player; tr.children[1].textContent = row.dataset.rarityLabel; tr.children[2].textContent = money(value);
+      body.appendChild(tr);
+    });
+    document.getElementById('proposalSummaryTotal').textContent = money(total);
+    modal.hidden = false; document.body.classList.add('modal-open');
+  });
+  var confirmButton = document.getElementById('confirmProposals');
+  confirmButton.addEventListener('click', function () {
+    var days = Number(document.getElementById('proposalDays').value);
+    if (!(days >= 1 && days <= 30)) { showToast('error', 'Los días deben estar entre 1 y 30'); return; }
+    var marked = markedRows();
+    var items = marked.map(function (row) { return { asset_id: row.dataset.assetId, euros: row.querySelector('.proposal-price-input').value.replace(',', '.'), duration_days: days }; });
+    var requestKey = crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = crypto.getRandomValues(new Uint8Array(1))[0] % 16; return (c === 'x' ? r : (r & 3) | 8).toString(16); });
+    var data = new FormData(); data.append('csrfmiddlewaretoken', csrf); data.append('confirm', 'on'); data.append('sales', JSON.stringify(items)); data.append('request_key', requestKey);
+    confirmButton.disabled = true;
+    fetch('{% url "enqueue_proposal_sales" %}', { method: 'POST', body: data, credentials: 'same-origin' })
+      .then(function (response) { return response.json().then(function (payload) { if (!response.ok) throw new Error(payload.error || 'No se pudo iniciar la venta.'); return payload; }); })
+      .then(function (payload) {
+        closeModal();
+        marked.forEach(function (row) {
+          delete drafts[row.dataset.assetId];
+          var cell = row.querySelector('.proposal-price-cell'), price = row.querySelector('.proposal-price-input').value;
+          row.querySelector('.proposal-select').remove(); row.classList.remove('is-marked'); row.classList.add('verdict-blocked');
+          cell.querySelector('.sales-price-control').outerHTML = '<span class="sales-blocked"><i class="fas fa-lock"></i> Enviada a la venta por ' + price + ' €</span>';
+        });
+        saveDrafts(); updateBasket();
+        try { var ids = JSON.parse(localStorage.getItem(pendingKey) || '[]'); if (ids.indexOf(payload.job_id) < 0) ids.push(payload.job_id); localStorage.setItem(pendingKey, JSON.stringify(ids)); } catch (_) {}
+        pollSale(payload.job_id, showToast('pending', 'Poniendo ' + items.length + ' cartas a la venta', 'Puedes seguir en la página.'));
+      })
+      .catch(function (error) { showToast('error', 'No se pudo poner a la venta', error.message); })
+      .finally(function () { confirmButton.disabled = false; });
+  });
+  function pollSale(jobId, toast) {
+    fetch('{% url "sales_jobs_status" %}?ids=' + jobId, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (body) {
+      var job = body.jobs[0]; if (!job) return;
+      if (job.status === 'queued' || job.status === 'running') { setTimeout(function () { pollSale(jobId, toast); }, 3000); return; }
+      try { localStorage.setItem(pendingKey, JSON.stringify(JSON.parse(localStorage.getItem(pendingKey) || '[]').filter(function (id) { return id !== jobId; }))); } catch (_) {}
+      toast.className = 'sales-toast ' + (job.failure ? 'is-error' : 'is-success');
+      toast.querySelector('i').className = 'fas ' + (job.failure ? 'fa-circle-exclamation' : 'fa-circle-check');
+      toast.querySelector('strong').textContent = job.failure ? (job.success + ' a la venta · ' + job.failure + ' con error') : 'Cartas puestas a la venta';
+      toast.querySelector('p').textContent = job.items.filter(function (item) { return item.error; }).map(function (item) { return item.player + ': ' + item.error; }).join(' · ');
+    }).catch(function () { setTimeout(function () { pollSale(jobId, toast); }, 5000); });
+  }
 })();
 </script>
 {% endblock %}
