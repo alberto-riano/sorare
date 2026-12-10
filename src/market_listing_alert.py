@@ -24,8 +24,8 @@ from sorare_utils import (  # noqa: E402
 )
 from web_services.config_files import DEFAULT_TELEGRAM_SETTINGS, parse_key_value_file  # noqa: E402
 from web_services.opportunity_market import (  # noqa: E402
-    FALLBACK_RARE_RATIO, LIMITED_FLOOR_MAX_MULTIPLE, estimate_fair_value, limited_floor_cap,
-    robust_sales_reference,
+    FALLBACK_RARE_RATIO, LIMITED_FLOOR_MAX_MULTIPLE, STRONG_LIMITED_MULTIPLE, estimate_fair_value,
+    is_strong_limited_bargain, limited_floor_cap, limited_multiple, robust_sales_reference,
 )
 
 
@@ -315,6 +315,9 @@ def _message(offer, price, valuation, saving, *, premium=False):
     player = card.get("anyPlayer") or {}
     team = card.get("anyTeam") or {}
     parts = []
+    multiple = limited_multiple(price, valuation.get("limited_floor"))
+    if multiple:
+        parts.append(f"x{multiple:.1f} suelo Limited ({valuation['limited_floor']:.2f} €)")
     if valuation.get("rare_peer_floor"):
         parts.append(f"suelo alternativo {valuation['rare_peer_floor']:.2f} €")
     if valuation.get("rare_sales_reference"):
@@ -326,10 +329,11 @@ def _message(offer, price, valuation, saving, *, premium=False):
         )
     url = f"https://sorare.com/football/cards/{card.get('slug')}" if card.get("slug") else f"https://sorare.com/football/players/{player.get('slug', '')}"
     rarity_icon = "🔵" if card.get("rarityTyped") == "super_rare" else "🔴"
+    fair_label = f"{valuation['fair_value']:.2f} €" if valuation.get("fair_value") else "sin datos"
     return (
         f"{rarity_icon} <b>{html.escape(str(player.get('displayName') or 'Jugador'))}</b>\n"
         f"{html.escape(str(team.get('name') or 'LaLiga'))} · In-Season\n\n"
-        f"Precio: <b>{price:.2f} €</b> · Valor: <b>{valuation['fair_value']:.2f} €</b> · Ahorro: <b>{saving:.1f}%</b>\n"
+        f"Precio: <b>{price:.2f} €</b> · Valor: <b>{fair_label}</b> · Ahorro: <b>{saving:.1f}%</b>\n"
         f"{html.escape(' · '.join(parts))}\n\n"
         f"<a href=\"{html.escape(url, quote=True)}\">Ver carta y comprar</a>"
     )
@@ -347,13 +351,15 @@ def run(*, dry_run=False, now=None):
     min_limited = float(settings.get("MARKET_ALERT_MIN_LIMITED_VALUE_EUR") or 1)
     min_comparables = int(settings.get("MARKET_ALERT_MIN_COMPARABLES") or 0)
     bargain_min_saving = float(settings.get("BARGAIN_ALERT_MIN_SAVING_PERCENT") or 40)
+    max_multiple = float(settings.get("LIMITED_MAX_MULTIPLE") or LIMITED_FLOOR_MAX_MULTIPLE["rare"])
+    strong_multiple = float(settings.get("LIMITED_STRONG_MULTIPLE") or STRONG_LIMITED_MULTIPLE["rare"])
     weights = {
         "sales": int(settings.get("VALUATION_SALES_WEIGHT") or 3),
         "parity": int(settings.get("VALUATION_PARITY_WEIGHT") or 2),
         "floor": int(settings.get("VALUATION_FLOOR_WEIGHT") or 1),
     }
     state = _load_state()
-    settings_signature = f"{min_saving}:{min_limited}:{min_comparables}:{bargain_enabled}:{bargain_min_saving}:{weights}"
+    settings_signature = f"{min_saving}:{min_limited}:{min_comparables}:{bargain_enabled}:{bargain_min_saving}:{weights}:{max_multiple}:{strong_multiple}"
     settings_changed = state.get("settings_signature") not in (None, settings_signature)
     last_run = _parse_date(state.get("last_run_at"))
     updated_after = (last_run - timedelta(minutes=OVERLAP_MINUTES)) if last_run else (now - timedelta(minutes=POLL_INTERVAL_MINUTES + OVERLAP_MINUTES))
@@ -419,17 +425,23 @@ def run(*, dry_run=False, now=None):
             if fair_value:
                 valued += 1
             saving = ((fair_value - price) / fair_value * 100) if fair_value and fair_value > price else 0
+            rarity = card.get("rarityTyped") or "rare"
+            limited_reference = valuation.get("limited_floor") or valuation.get("limited_value")
+            # El múltiplo sobre el suelo Limited manda: cerca de x2 es ganga
+            # casi segura aunque el valor justo diga otra cosa.
+            strong = is_strong_limited_bargain(
+                rarity, price, limited_reference, valuation.get("rare_peer_floor"), strong_multiple,
+            )
             decision = "Aviso enviado"
             eligible = True
             if valuation.get("limited_value") is None:
                 decision, eligible = "Sin valoración Limited", False
             elif valuation["limited_value"] < min_limited:
                 decision, eligible = f"Limited por debajo de {min_limited:.2f} €", False
-            elif (cap := limited_floor_cap(
-                card.get("rarityTyped") or "rare", valuation.get("limited_floor") or valuation["limited_value"],
-            )) is not None and price > cap:
-                multiple = LIMITED_FLOOR_MAX_MULTIPLE[card.get("rarityTyped") or "rare"]
-                decision, eligible = f"Precio por encima de {multiple}× suelo Limited ({cap:.2f} €)", False
+            elif (cap := limited_floor_cap(rarity, limited_reference, max_multiple)) is not None and price > cap:
+                decision, eligible = f"Precio por encima de {max_multiple:g}× suelo Limited ({cap:.2f} €)", False
+            elif strong:
+                decision = f"Ganga por suelo Limited (x{limited_multiple(price, limited_reference):.1f})"
             elif valuation.get("rare_sales_count", 0) < min_comparables:
                 decision, eligible = f"Solo {valuation.get('rare_sales_count', 0)} comparables", False
             elif not fair_value:
@@ -439,8 +451,10 @@ def run(*, dry_run=False, now=None):
             elif saving < min_saving:
                 decision, eligible = f"Ahorro inferior al {min_saving:g}%", False
                 below_threshold += 1
-            if eligible and ((market_enabled and saving >= min_saving) or (premium_ready and saving >= bargain_min_saving)):
-                if market_enabled and saving >= min_saving and not normal_already_sent:
+            normal_hit = eligible and (strong or saving >= min_saving)
+            bargain_hit = eligible and (strong or saving >= bargain_min_saving)
+            if (market_enabled and normal_hit) or (premium_ready and bargain_hit):
+                if market_enabled and normal_hit and not normal_already_sent:
                     message = _message(candidate, price, valuation, saving)
                     if dry_run:
                         print(message)
@@ -448,7 +462,7 @@ def run(*, dry_run=False, now=None):
                         _send_telegram(config.get("TELEGRAM_BOT_TOKEN"), config.get("TELEGRAM_CHAT_ID"), message, (card.get("anyPlayer") or {}).get("squaredPictureUrl"))
                     sent += 1
                     _remember_price_alert(notified_prices, "market", candidate, price, now)
-                if premium_ready and saving >= bargain_min_saving and not bargain_already_sent:
+                if premium_ready and bargain_hit and not bargain_already_sent:
                     premium_message = _message(candidate, price, valuation, saving, premium=True)
                     if dry_run:
                         print(premium_message)
@@ -466,7 +480,8 @@ def run(*, dry_run=False, now=None):
             evaluations.append({
                 "player": player, "price": price, "fair_value": fair_value,
                 "saving_percent": round(saving, 1), "limited_value": valuation.get("limited_value"),
-                "comparables": valuation.get("rare_sales_count", 0), "decision": decision,
+                "comparables": valuation.get("rare_sales_count", 0),
+                "limited_multiple": limited_multiple(price, limited_reference), "decision": decision,
             })
             seen[version_key] = now.isoformat()
             pending.pop(version_key, None)

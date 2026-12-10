@@ -66,6 +66,8 @@
     </div>
     <div class="bargain-alert-settings">
       <label><span>Ahorro mínimo para ganga real</span><span class="input-with-suffix">{{ form.bargain_alert_min_saving_percent }} <b>%</b></span></label>
+      <label><span>Ganga directa si cuesta como mucho</span><span class="input-with-suffix">{{ form.limited_strong_multiple }} <b>× suelo Limited</b></span></label>
+      <label><span>Nunca avisar por encima de</span><span class="input-with-suffix">{{ form.limited_max_multiple }} <b>× suelo Limited</b></span></label>
       <label><span>Subastas: avisar cuando queden</span><span class="input-with-suffix">{{ form.bargain_alert_auction_minutes }} <b>minutos</b></span></label>
       <p><i class="fas fa-circle-info"></i> El destino se lee de <code>TELEGRAM_BARGAIN_CHAT_ID</code> en tu configuración privada.</p>
     </div>
@@ -78,8 +80,9 @@
         <label><span>Peso suelo alternativo</span>{{ form.valuation_floor_weight }}</label>
       </div>
       <small>Fórmula: <code>valor = media ponderada(histórico, equivalencia, suelo)</code>; un dato débil recibe menos peso. Pon 0 para ignorar una referencia.</small>
+      <small>El suelo Limited manda sobre el valor justo: una Rare por encima del múltiplo máximo nunca se avisa, y una que cueste como mucho el múltiplo de ganga directa (y sea la Rare más barata a la venta) va a los dos grupos aunque el ahorro calculado sea menor.</small>
     </details>
-    {% if form.bargain_alert_min_saving_percent.errors or form.valuation_sales_weight.errors %}<div class="errors">{{ form.bargain_alert_min_saving_percent.errors }}{{ form.valuation_sales_weight.errors }}</div>{% endif %}
+    {% if form.bargain_alert_min_saving_percent.errors or form.valuation_sales_weight.errors or form.limited_strong_multiple.errors %}<div class="errors">{{ form.bargain_alert_min_saving_percent.errors }}{{ form.valuation_sales_weight.errors }}{{ form.limited_strong_multiple.errors }}</div>{% endif %}
   </section>
 
   <section class="panel form-panel alert-module alert-module-market reveal" style="animation-delay:150ms;">

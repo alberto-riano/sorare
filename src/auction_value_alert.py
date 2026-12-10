@@ -22,7 +22,8 @@ from listar_subastas import load_auction_cache  # noqa: E402
 from sorare_utils import build_headers, graphql_request, read_config, redact_secrets, to_eur_cents  # noqa: E402
 from web_services.config_files import DEFAULT_TELEGRAM_SETTINGS, parse_key_value_file  # noqa: E402
 from web_services.opportunity_market import (  # noqa: E402
-    FALLBACK_RARE_RATIO, estimate_fair_value, limited_floor_cap, robust_sales_reference,
+    FALLBACK_RARE_RATIO, LIMITED_FLOOR_MAX_MULTIPLE, STRONG_LIMITED_MULTIPLE, estimate_fair_value,
+    is_strong_limited_bargain, limited_floor_cap, limited_multiple, robust_sales_reference,
 )
 
 
@@ -242,7 +243,9 @@ def _message(row, detail, valuation, next_eur, saving, remaining_minutes, *, pre
     if valuation.get("sales_reference") is not None:
         market_parts.append(f"Ventas {valuation['sales_reference']:.2f} €")
     if valuation.get("limited_floor") is not None:
-        market_parts.append(f"Limited {valuation['limited_floor']:.2f} €")
+        multiple = limited_multiple(next_eur, valuation["limited_floor"])
+        suffix = f" (x{multiple:.1f})" if multiple else ""
+        market_parts.append(f"Limited {valuation['limited_floor']:.2f} €{suffix}")
     market_line = " · ".join(market_parts) or "Sin referencias de mercado"
     return (
         f"{rarity_icon} <b>{html.escape(str(row.get('player') or 'Jugador'))}</b>\n"
@@ -266,6 +269,8 @@ def run(*, dry_run=False, now=None):
     min_saving = float(settings.get("AUCTION_ALERT_MIN_SAVING_PERCENT") or 20)
     bargain_min_saving = float(settings.get("BARGAIN_ALERT_MIN_SAVING_PERCENT") or 40)
     bargain_lead_minutes = int(settings.get("BARGAIN_ALERT_AUCTION_MINUTES") or 10)
+    max_multiple = float(settings.get("LIMITED_MAX_MULTIPLE") or LIMITED_FLOOR_MAX_MULTIPLE["rare"])
+    strong_multiple = float(settings.get("LIMITED_STRONG_MULTIPLE") or STRONG_LIMITED_MULTIPLE["rare"])
     weights = {
         "sales": int(settings.get("VALUATION_SALES_WEIGHT") or 3),
         "parity": int(settings.get("VALUATION_PARITY_WEIGHT") or 2),
@@ -275,7 +280,7 @@ def run(*, dry_run=False, now=None):
         value.strip() for value in settings.get("AUCTION_ALERT_RARITIES", "rare,super_rare").split(",")
         if value.strip() in ALLOWED_RARITIES
     } or {"rare"}
-    rule = f"{lead_minutes}:{min_saving:.2f}:{bargain_enabled}:{bargain_lead_minutes}:{bargain_min_saving:.2f}:{weights}:{','.join(sorted(selected_rarities))}"
+    rule = f"{lead_minutes}:{min_saving:.2f}:{bargain_enabled}:{bargain_lead_minutes}:{bargain_min_saving:.2f}:{weights}:{max_multiple}:{strong_multiple}:{','.join(sorted(selected_rarities))}"
     state = _load_state()
     if state.get("rule") != rule:
         state = {"rule": rule, "normal_checked": {}, "bargain_checked": {}, "values": {}}
@@ -350,7 +355,8 @@ def run(*, dry_run=False, now=None):
             if bargain_due:
                 bargain_checked[auction_id] = now.isoformat()
             continue
-        cap = limited_floor_cap(rarity, cached.get("limited_floor"))
+        # Los múltiplos configurables son para Rare; Super Rare mantiene su tope.
+        cap = limited_floor_cap(rarity, cached.get("limited_floor"), max_multiple if rarity == "rare" else None)
         if cap is not None and next_eur > cap:
             # Puja demasiado cara frente a las amarillas del jugador: no avisar.
             if normal_due:
@@ -359,8 +365,12 @@ def run(*, dry_run=False, now=None):
                 bargain_checked[auction_id] = now.isoformat()
             continue
         saving = (float(value) - next_eur) / float(value) * 100
+        strong = is_strong_limited_bargain(
+            rarity, next_eur, cached.get("limited_floor"), cached.get("floor"),
+            strong_multiple if rarity == "rare" else None,
+        )
         remaining_minutes = max(1, math.ceil((end - now).total_seconds() / 60))
-        if normal_due and saving >= min_saving:
+        if normal_due and (strong or saving >= min_saving):
             message = _message(row, detail, cached, next_eur, saving, remaining_minutes)
             if dry_run:
                 print(message)
@@ -370,7 +380,7 @@ def run(*, dry_run=False, now=None):
                     row.get("player_picture_url"),
                 )
             sent += 1
-        if bargain_due and saving >= bargain_min_saving:
+        if bargain_due and (strong or saving >= bargain_min_saving):
             premium_message = _message(
                 row, detail, cached, next_eur, saving, remaining_minutes, premium=True,
             )

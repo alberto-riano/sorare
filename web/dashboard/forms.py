@@ -37,6 +37,12 @@ class TelegramSettingsForm(forms.Form):
         min_value=0, max_value=10000, decimal_places=2, max_digits=8, initial=1,
     )
     market_alert_min_comparables = forms.IntegerField(min_value=0, max_value=10, initial=0)
+    limited_max_multiple = forms.DecimalField(
+        min_value=1, max_value=20, decimal_places=1, max_digits=3, initial=4.5, required=False,
+    )
+    limited_strong_multiple = forms.DecimalField(
+        min_value=1, max_value=20, decimal_places=1, max_digits=3, initial=2.5, required=False,
+    )
     bargain_alert_enabled = forms.BooleanField(required=False)
     bargain_alert_min_saving_percent = forms.DecimalField(
         min_value=0, max_value=95, decimal_places=1, max_digits=4, initial=40,
@@ -70,6 +76,10 @@ class TelegramSettingsForm(forms.Form):
                     "bargain_alert_min_saving_percent",
                     "Debe ser igual o superior al umbral de los avisos normales.",
                 )
+        strong_multiple = cleaned.get("limited_strong_multiple")
+        max_multiple = cleaned.get("limited_max_multiple")
+        if strong_multiple and max_multiple and strong_multiple >= max_multiple:
+            self.add_error("limited_strong_multiple", "Debe ser menor que el múltiplo máximo.")
         if sum((
             cleaned.get("valuation_sales_weight") or 0,
             cleaned.get("valuation_parity_weight") or 0,

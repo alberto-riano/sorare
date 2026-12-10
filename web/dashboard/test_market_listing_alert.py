@@ -186,9 +186,71 @@ class MarketListingAlertTests(SimpleTestCase):
 
     def test_limited_floor_cap_by_rarity(self):
         from web_services.opportunity_market import limited_floor_cap
-        self.assertEqual(limited_floor_cap("rare", 1.6), 8)
+        self.assertEqual(limited_floor_cap("rare", 1.6), 7.2)
+        self.assertEqual(limited_floor_cap("rare", 2, 4), 8)
         self.assertEqual(limited_floor_cap("super_rare", 1), 25)
         self.assertIsNone(limited_floor_cap("rare", None))
+
+    def test_strong_bargain_depends_on_limited_floor_multiple(self):
+        from web_services.opportunity_market import is_strong_limited_bargain
+        self.assertTrue(is_strong_limited_bargain("rare", 24, 10))
+        self.assertTrue(is_strong_limited_bargain("rare", 24, 10, rare_floor=40))
+        self.assertFalse(is_strong_limited_bargain("rare", 26, 10))
+        self.assertTrue(is_strong_limited_bargain("rare", 29, 10, strong_multiple=3))
+        # Si hay otra Rare a la venta más barata, la ganga es esa, no esta.
+        self.assertFalse(is_strong_limited_bargain("rare", 24, 10, rare_floor=20))
+        self.assertFalse(is_strong_limited_bargain("super_rare", 24, 10))
+        self.assertFalse(is_strong_limited_bargain("rare", 24, None))
+
+    @patch("market_listing_alert.time.sleep")
+    @patch("market_listing_alert._send_telegram")
+    @patch("market_listing_alert._player_valuation")
+    @patch("market_listing_alert._fetch_recent_listings")
+    @patch("market_listing_alert.fetch_exchange_rates", return_value=(1, 1, 2000))
+    @patch("market_listing_alert.build_headers", return_value={})
+    @patch("market_listing_alert.read_config", return_value={
+        "TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat", "TELEGRAM_BARGAIN_CHAT_ID": "gangas",
+    })
+    @patch("market_listing_alert._opportunity_context", return_value=({"kylian-mbappe": {}}, 4, "learned"))
+    @patch("market_listing_alert.parse_key_value_file", return_value={
+        "MARKET_ALERT_ENABLED": "true", "MARKET_ALERT_MIN_SAVING_PERCENT": "25",
+        "BARGAIN_ALERT_ENABLED": "true", "BARGAIN_ALERT_MIN_SAVING_PERCENT": "40",
+    })
+    def test_rare_close_to_limited_floor_goes_to_both_channels(self, _settings, _context, _config, _headers, _rates, fetch, valuation, send, _sleep):
+        fetch.return_value = [offer(price=2200)]
+        # Ahorro calculado de solo el 12 %, pero cuesta x2,2 el suelo Limited.
+        valuation.return_value = {
+            "fair_value": 25, "limited_value": 10, "limited_floor": 10, "rare_sales_count": 3,
+            "rare_peer_floor": 30, "rare_sales_reference": 24, "ratio": 4,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(market_listing_alert, "STATE_PATH", Path(temporary) / "state.json"):
+                self.assertEqual(market_listing_alert.run(now=NOW), 0)
+        self.assertEqual([call.args[1] for call in send.call_args_list], ["chat", "gangas"])
+        self.assertIn("x2.2 suelo Limited", send.call_args_list[0].args[2])
+
+    @patch("market_listing_alert.time.sleep")
+    @patch("market_listing_alert._send_telegram")
+    @patch("market_listing_alert._player_valuation")
+    @patch("market_listing_alert._fetch_recent_listings")
+    @patch("market_listing_alert.fetch_exchange_rates", return_value=(1, 1, 2000))
+    @patch("market_listing_alert.build_headers", return_value={})
+    @patch("market_listing_alert.read_config", return_value={"TELEGRAM_BOT_TOKEN": "token", "TELEGRAM_CHAT_ID": "chat"})
+    @patch("market_listing_alert._opportunity_context", return_value=({"kylian-mbappe": {}}, 4, "learned"))
+    @patch("market_listing_alert.parse_key_value_file", return_value={
+        "MARKET_ALERT_ENABLED": "true", "MARKET_ALERT_MIN_SAVING_PERCENT": "25",
+    })
+    def test_high_saving_above_limited_multiple_is_not_alerted(self, _settings, _context, _config, _headers, _rates, fetch, valuation, send, _sleep):
+        fetch.return_value = [offer(price=4700)]
+        # El valor justo dice 40 % de ahorro, pero cuesta x4,7 el suelo Limited.
+        valuation.return_value = {
+            "fair_value": 78, "limited_value": 10, "limited_floor": 10, "rare_sales_count": 0,
+            "rare_peer_floor": None, "parity_reference": 45, "ratio": 4.5,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.object(market_listing_alert, "STATE_PATH", Path(temporary) / "state.json"):
+                self.assertEqual(market_listing_alert.run(now=NOW), 0)
+        send.assert_not_called()
 
     @patch("market_listing_alert.time.sleep")
     @patch("market_listing_alert._send_telegram")
@@ -202,7 +264,7 @@ class MarketListingAlertTests(SimpleTestCase):
         "MARKET_ALERT_ENABLED": "true", "MARKET_ALERT_MIN_SAVING_PERCENT": "25",
         "MARKET_ALERT_MIN_LIMITED_VALUE_EUR": "1", "MARKET_ALERT_MIN_COMPARABLES": "0",
     })
-    def test_rare_above_five_times_limited_floor_is_not_alerted(self, _settings, _context, _config, _headers, _rates, fetch, valuation, send, _sleep):
+    def test_rare_far_above_limited_floor_is_not_alerted(self, _settings, _context, _config, _headers, _rates, fetch, valuation, send, _sleep):
         fetch.return_value = [offer(price=1000)]
         valuation.return_value = {
             "fair_value": 171.62, "limited_value": 1.6, "limited_floor": 1.6, "rare_sales_count": 0,

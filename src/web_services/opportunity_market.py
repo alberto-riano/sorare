@@ -27,7 +27,9 @@ MIN_OPPORTUNITY_PERCENT = 12.0
 FALLBACK_RARE_RATIO = 4.5
 # Una roja o azul solo merece aviso si su precio no se dispara frente al suelo
 # Limited del mismo jugador: roja ≤ 5× amarilla y azul ≤ 25× amarilla.
-LIMITED_FLOOR_MAX_MULTIPLE = {"rare": 5, "super_rare": 25}
+LIMITED_FLOOR_MAX_MULTIPLE = {"rare": 4.5, "super_rare": 25}
+# Una Rare a este múltiplo del suelo Limited o menos es ganga casi segura.
+STRONG_LIMITED_MULTIPLE = {"rare": 2.5}
 REQUEST_INTERVAL_SECONDS = 1.05
 
 def _parse_date(value):
@@ -102,12 +104,28 @@ def _market_value(floor, sales_reference):
     return min(float(floor), float(sales_reference))
 
 
-def limited_floor_cap(rarity, limited_floor):
+def limited_floor_cap(rarity, limited_floor, max_multiple=None):
     """Precio máximo que se avisa para ``rarity`` según el suelo Limited."""
-    multiple = LIMITED_FLOOR_MAX_MULTIPLE.get(rarity)
+    multiple = max_multiple or LIMITED_FLOOR_MAX_MULTIPLE.get(rarity)
     if not multiple or not limited_floor:
         return None
     return round(float(limited_floor) * multiple, 2)
+
+
+def limited_multiple(price, limited_floor):
+    """Cuántas veces el suelo Limited cuesta la carta (p. ej. 2.3 = x2,3)."""
+    if not price or not limited_floor:
+        return None
+    return round(float(price) / float(limited_floor), 2)
+
+
+def is_strong_limited_bargain(rarity, price, limited_floor, rare_floor=None, strong_multiple=None):
+    """Ganga directa: muy cerca del suelo Limited y nadie vende otra Rare más barata."""
+    threshold = strong_multiple or STRONG_LIMITED_MULTIPLE.get(rarity)
+    multiple = limited_multiple(price, limited_floor)
+    if not threshold or multiple is None or multiple > threshold:
+        return False
+    return not rare_floor or float(price) <= float(rare_floor)
 
 
 def estimate_fair_value(
