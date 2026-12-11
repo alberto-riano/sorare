@@ -283,7 +283,9 @@
         delete chosen[String(card.asset_id)];
         syncSelected();
         drawSelected(position);
-        drawResults(position);
+        // Quitar una candidata no abre el listado: solo se refresca si ya
+        // estaba abierto, para que la carta quitada vuelva a poder elegirse.
+        if (document.getElementById("results-" + position).innerHTML) drawResults(position);
       };
       var id = String(card.asset_id);
       var combo = comboIndex(id);
