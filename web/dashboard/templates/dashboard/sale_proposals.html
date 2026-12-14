@@ -188,7 +188,7 @@
     row.classList.toggle('is-marked', box.checked);
     function persist() { drafts[asset] = { price: price.value, marked: box.checked }; saveDrafts(); row.classList.toggle('is-marked', box.checked); updateBasket(); }
     box.addEventListener('change', persist);
-    price.addEventListener('input', function () { price.value = price.value.replace(/[^0-9.,]/g, ''); persist(); });
+    price.addEventListener('input', function () { price.value = price.value.replace(/[^0-9.,]/g, ''); if (toNumber(price.value) > 0) box.checked = true; persist(); });
   });
   updateBasket();
   document.querySelectorAll('.proposal-info').forEach(function (info) {
