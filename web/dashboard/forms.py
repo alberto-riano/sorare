@@ -43,6 +43,9 @@ class TelegramSettingsForm(forms.Form):
     limited_strong_multiple = forms.DecimalField(
         min_value=1, max_value=20, decimal_places=1, max_digits=3, initial=2.5, required=False,
     )
+    big_club_saving_bonus = forms.DecimalField(
+        min_value=0, max_value=30, decimal_places=1, max_digits=3, initial=10, required=False,
+    )
     bargain_alert_enabled = forms.BooleanField(required=False)
     bargain_alert_min_saving_percent = forms.DecimalField(
         min_value=0, max_value=95, decimal_places=1, max_digits=4, initial=40,

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import unicodedata
 import time
 from datetime import datetime, timezone
 
@@ -119,13 +120,45 @@ def limited_multiple(price, limited_floor):
     return round(float(price) / float(limited_floor), 2)
 
 
-def is_strong_limited_bargain(rarity, price, limited_floor, rare_floor=None, strong_multiple=None):
-    """Ganga directa: muy cerca del suelo Limited y nadie vende otra Rare más barata."""
-    threshold = strong_multiple or STRONG_LIMITED_MULTIPLE.get(rarity)
-    multiple = limited_multiple(price, limited_floor)
-    if not threshold or multiple is None or multiple > threshold:
-        return False
-    return not rare_floor or float(price) <= float(rare_floor)
+def _plain(text):
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return " ".join(text.lower().replace("-", " ").split())
+
+
+# Clubes con más demanda: sus cartas se revenden mejor, así que basta un
+# ahorro algo menor para avisar. Nombre exacto para no confundir el Barça con
+# el "Espanyol de Barcelona".
+BIG_CLUBS = {
+    "real madrid", "real madrid cf", "fc barcelona", "barcelona",
+    "atletico de madrid", "atletico madrid", "club atletico de madrid",
+}
+
+
+def is_big_club(team_name):
+    return _plain(team_name) in BIG_CLUBS
+
+
+def alert_channels(
+    saving, multiple=None, *, min_saving, bargain_min_saving, strong_multiple=None,
+    big_club=False, big_club_bonus=0, has_rare_reference=True,
+):
+    """Decide a qué canales va un aviso: ``(normal, ganga)``.
+
+    Nunca se avisa sin ahorro real frente al valor estimado. Ir barata frente
+    al suelo Limited ayuda (basta el ahorro normal para ser ganga), pero no
+    sustituye al valor. Las gangas necesitan al menos una referencia Rare real
+    (ventas o suelo), no solo la equivalencia Limited.
+    """
+    if not saving or saving <= 0:
+        return False, False
+    bonus = float(big_club_bonus or 0) if big_club else 0.0
+    normal_threshold = max(1.0, float(min_saving) - bonus)
+    bargain_threshold = max(normal_threshold, float(bargain_min_saving) - bonus)
+    if multiple is not None and strong_multiple and multiple <= strong_multiple:
+        bargain_threshold = normal_threshold
+    bargain = bool(has_rare_reference) and saving >= bargain_threshold
+    normal = saving >= normal_threshold
+    return normal, bargain
 
 
 def estimate_fair_value(
