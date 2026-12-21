@@ -128,6 +128,13 @@ class CardValuationViewTests(TestCase):
         self.assertEqual(summary["gained_value"]["total"], 12.5)
         self.assertEqual(summary["lost_value"]["total"], 1.5)
         self.assertEqual(summary["result"], Decimal("6.0"))
+        self.assertEqual(summary["result_if_sold"], Decimal("5.375"))
+        self.assertEqual(
+            [(step["label"], step["amount"]) for step in summary["waterfall"]],
+            [("Compras pagadas", Decimal("-8.0")), ("Ventas e intercambios", Decimal("3.0")), ("Premios en dinero", Decimal("0")),
+             ("Cartas que tienes ahora", Decimal("12.5")), ("Cartas que ya no tienes", Decimal("-1.5")), ("Resultado", Decimal("6.0"))],
+        )
+        self.assertContains(response, "Resultado del periodo")
         self.assertContains(response, "+1 rojas")
         self.assertContains(response, "−1 amarillas")
 

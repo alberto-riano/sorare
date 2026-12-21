@@ -126,11 +126,22 @@
       </div>
     </div>
     {% if valuation_job %}
-    <div class="card-ledger-result">
-      <span>Balance de efectivo <strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{{ totals.balance|floatformat:2 }} €</strong></span>
-      <b>+</b><span>Cartas que tienes ahora <strong class="is-in">{{ card_summary.gained_value.total|floatformat:2 }} €</strong>{% if card_summary.gained_value.unvalued or card_summary.gained_value.missing %}<small>{{ card_summary.gained_value.unvalued|add:card_summary.gained_value.missing }} sin valorar</small>{% endif %}</span>
-      <b>−</b><span>Cartas que ya no tienes <strong class="is-out">{{ card_summary.lost_value.total|floatformat:2 }} €</strong>{% if card_summary.lost_value.unvalued or card_summary.lost_value.missing %}<small>{{ card_summary.lost_value.unvalued|add:card_summary.lost_value.missing }} sin valorar</small>{% endif %}</span>
-      <b>=</b><span>Resultado <strong class="{% if card_summary.result < 0 %}is-out{% else %}is-in{% endif %}">{{ card_summary.result|floatformat:2 }} €</strong></span>
+    <div class="result-board">
+      <div class="result-headline">
+        <span>Resultado del periodo</span>
+        <strong class="{% if card_summary.result < 0 %}is-out{% else %}is-in{% endif %}">{% if card_summary.result > 0 %}+{% endif %}{{ card_summary.result|floatformat:2 }} €</strong>
+        <small>Si vendieras hoy las cartas que tienes (−5 % de comisión): <b>{% if card_summary.result_if_sold > 0 %}+{% endif %}{{ card_summary.result_if_sold|floatformat:2 }} €</b></small>
+        <small>Efectivo neto: {% if card_summary.cash_balance > 0 %}+{% endif %}{{ card_summary.cash_balance|floatformat:2 }} € · No incluye la esencia ni los objetos sin precio.</small>
+      </div>
+      <div class="result-waterfall" role="table" aria-label="Cómo se llega al resultado">
+        {% for step in card_summary.waterfall %}
+        <div class="result-step{% if step.total %} is-total{% endif %}" role="row">
+          <span class="result-step-label" role="cell"><i class="fas {{ step.icon }}"></i> {{ step.label }}{% if step.note %}<small>{{ step.note }}</small>{% endif %}</span>
+          <span class="result-step-track" role="cell" aria-hidden="true"><span class="result-step-zero" style="left: {{ step.zero|stringformat:'.2f' }}%"></span><span class="result-step-bar {% if step.positive %}is-in{% else %}is-out{% endif %}" style="left: {{ step.left|stringformat:'.2f' }}%; width: {{ step.width|stringformat:'.2f' }}%"></span></span>
+          <strong class="result-step-amount {% if step.positive %}is-in{% else %}is-out{% endif %}" role="cell">{% if step.amount > 0 %}+{% endif %}{{ step.amount|floatformat:2 }} €</strong>
+        </div>
+        {% endfor %}
+      </div>
     </div>
     {% if valuation_job.failed_players %}<small class="card-ledger-note">No se pudo consultar: {{ valuation_job.failed_players|join:", " }}</small>{% endif %}
     {% endif %}

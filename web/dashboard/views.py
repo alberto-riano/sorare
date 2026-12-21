@@ -688,6 +688,42 @@ def _purchase_price(row):
     return Decimal(str(row.get("gross_eur") or 0))
 
 
+SALE_FEE_RATE = Decimal("0.05")
+
+
+def _unvalued_note(value: dict | None) -> str:
+    count = int((value or {}).get("unvalued") or 0) + int((value or {}).get("missing") or 0)
+    return f"{count} sin valorar" if count else ""
+
+
+def _result_waterfall(steps):
+    """Pasos del resultado con su barra (inicio y ancho en % de la escala)."""
+    running = Decimal("0")
+    points = [running]
+    rows = []
+    for label, amount, icon, note in steps:
+        start = running
+        running += amount
+        points.append(running)
+        rows.append({"label": label, "amount": amount, "icon": icon, "note": note, "start": start, "end": running})
+    low, high = min(points), max(points)
+    span = (high - low) or Decimal("1")
+    def pct(value):
+        return float((value - low) * 100 / span)
+    for row in rows:
+        left, right = sorted((pct(row["start"]), pct(row["end"])))
+        row.update({"left": round(left, 2), "width": round(max(right - left, 0.4), 2), "positive": row["amount"] >= 0})
+    zero = pct(Decimal("0"))
+    end_left, end_right = sorted((zero, pct(running)))
+    rows.append({
+        "label": "Resultado", "amount": running, "icon": "fa-equals", "note": "", "total": True,
+        "left": round(end_left, 2), "width": round(max(end_right - end_left, 0.4), 2), "positive": running >= 0,
+    })
+    for row in rows:
+        row["zero"] = round(zero, 2)
+    return rows
+
+
 def _card_valuation_payload(job):
     if not job:
         return None
@@ -1134,6 +1170,22 @@ def movements(request):
         for cards in (ledger["gained"], ledger["lost"]):
             for card in cards:
                 card["valuation"] = values.get(card["key"])
+        result = None
+        waterfall = []
+        if valuation_job:
+            paid = sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases)
+            received = sum(Decimal(str(row.get("net_eur") or 0)) for row in sales)
+            prizes = Decimal(str(totals["reward_money_in_window"] or 0))
+            gained_total = Decimal(str(gained_value["total"]))
+            lost_total = Decimal(str(lost_value["total"]))
+            result = totals["balance"] + prizes + gained_total - lost_total
+            waterfall = _result_waterfall([
+                ("Compras pagadas", -paid, "fa-cart-shopping", f"Sin los {totals['purchase_credits']:.2f} € de créditos".replace(".", ",") if totals["purchase_credits"] else ""),
+                ("Ventas e intercambios", received, "fa-tag", "Ya descontado el 5 % de comisión"),
+                ("Premios en dinero", prizes, "fa-trophy", ""),
+                ("Cartas que tienes ahora", gained_total, "fa-layer-group", _unvalued_note(gained_value)),
+                ("Cartas que ya no tienes", -lost_total, "fa-box-open", _unvalued_note(lost_value)),
+            ])
         card_summary = {
             "gained": ledger["gained"],
             "lost": ledger["lost"],
@@ -1141,10 +1193,12 @@ def movements(request):
             "lost_counts": ledger_counts(ledger["lost"]),
             "gained_value": gained_value,
             "lost_value": lost_value,
-            "result": (
-                totals["balance"] + Decimal(str(gained_value["total"])) - Decimal(str(lost_value["total"]))
-                if valuation_job else None
+            "result": result,
+            "result_if_sold": (
+                result - Decimal(str(gained_value["total"])) * SALE_FEE_RATE if result is not None else None
             ),
+            "cash_balance": totals["balance"],
+            "waterfall": waterfall,
         }
 
     try:

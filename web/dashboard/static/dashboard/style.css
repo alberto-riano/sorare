@@ -2275,3 +2275,28 @@ body.modal-open { overflow: hidden; }
 
 .card-ledger-sort { display: inline-flex; white-space: nowrap; gap: .5rem; align-items: center; margin: .5rem 0; font-size: .85rem; color: var(--muted, #9aa); }
 .card-ledger-sort select { background: transparent; color: inherit; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: .2rem .4rem; }
+
+.result-board { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 1.2rem; padding: 1rem 1.1rem; border-radius: 14px; background: rgba(0, 0, 0, .03); }
+.result-headline { display: grid; align-content: center; gap: .35rem; }
+.result-headline > span { font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted, #6b7280); }
+.result-headline strong { font-size: 2.3rem; line-height: 1.05; }
+.result-headline small { color: var(--muted, #6b7280); font-size: .82rem; }
+.result-headline small b { color: inherit; }
+.result-waterfall { display: grid; gap: .45rem; }
+.result-step { display: grid; grid-template-columns: minmax(170px, 230px) 1fr 110px; gap: .8rem; align-items: center; font-size: .88rem; }
+.result-step-label { display: grid; }
+.result-step-label i { width: 1.1rem; opacity: .65; }
+.result-step-label small { color: var(--muted, #6b7280); font-size: .75rem; padding-left: 1.4rem; }
+.result-step-track { position: relative; height: 18px; border-radius: 4px; background: rgba(0, 0, 0, .04); }
+.result-step-zero { position: absolute; top: -3px; bottom: -3px; width: 1px; background: rgba(0, 0, 0, .25); }
+.result-step-bar { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+.result-step-bar.is-in { background: #2f8f5b; }
+.result-step-bar.is-out { background: #c0392b; }
+.result-step-amount { text-align: right; font-variant-numeric: tabular-nums; }
+.result-step.is-total { padding-top: .45rem; border-top: 1px solid rgba(0, 0, 0, .1); font-weight: 700; }
+.result-step.is-total .result-step-track { height: 22px; }
+@media (max-width: 860px) {
+  .result-board { grid-template-columns: 1fr; }
+  .result-step { grid-template-columns: 1fr 90px; }
+  .result-step-track { grid-column: 1 / -1; grid-row: 2; }
+}
