@@ -140,7 +140,7 @@
         <div><h3>Tienes ahora</h3>{% for card in card_summary.gained %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
         <div><h3>Ya no tienes</h3>{% for card in card_summary.lost %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
       </div>
-      <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la mediana de sus 3 últimas ofertas públicas.</small>
+      <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la más baja de sus 3 últimas ofertas públicas del último mes.</small>
     </details>
   </section>
   {% endif %}

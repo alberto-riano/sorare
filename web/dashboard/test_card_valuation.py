@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -59,13 +59,13 @@ class CardLedgerTests(TestCase):
             {"date": "2026-12-02", "amounts": {"eurCents": 600}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
             {"date": "2026-11-01", "amounts": {"eurCents": 50}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
         ]
-        recent, values = recent_public_offer_price(prices, eur)
+        recent, values = recent_public_offer_price(prices, eur, now=datetime(2026, 12, 10, tzinfo=timezone.utc))
 
         result = value_card(card("mine"), floors, recent, values)
 
-        # Suelo 7,30 · 4,5 × 1,00 = 4,50 · mediana de 5,20/6,00/9,00 = 6,00 → 4,50.
+        # Suelo 7,30 · 4,5 × 1,00 = 4,50 · más baja de 5,20/6,00/9,00 = 5,20 (la de 0,50 es de hace más de un mes) → 4,50.
         self.assertEqual(values, [5.2, 6.0, 9.0])
-        self.assertEqual(result["references"], {"floor": 7.3, "lower_multiple": 4.5, "public_offers": 6.0})
+        self.assertEqual(result["references"], {"floor": 7.3, "lower_multiple": 4.5, "public_offers": 5.2})
         self.assertEqual((result["value"], result["basis"]), (4.5, "lower_multiple"))
         self.assertEqual(value_card(card("x", "limited"), floors, None)["value"], 1.0)
         self.assertIsNone(value_card(card("y", "limited", False), floors, None)["value"])

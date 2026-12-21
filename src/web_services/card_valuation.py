@@ -8,16 +8,15 @@ sobrevalorar nunca:
   temporada y si es In-Season o Classic).
 * 4,5 veces el suelo de la rareza anterior del mismo jugador (amarilla para roja,
   roja para azul, azul para única).
-* La mediana de las 3 últimas ofertas públicas completadas de esa carta.
+* La más baja de las 3 últimas ofertas públicas completadas del último mes.
 
 Si no hay ninguna referencia, la carta queda sin valorar. Solo se leen datos.
 """
 
 from __future__ import annotations
 
-import statistics
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 RARITY_ORDER = ("limited", "rare", "super_rare", "unique")
@@ -25,6 +24,7 @@ RARITY_LABELS = {"limited": "amarillas", "rare": "rojas", "super_rare": "azules"
 LOWER_RARITY = {"rare": "limited", "super_rare": "rare", "unique": "super_rare"}
 LOWER_RARITY_MULTIPLE = 4.5
 RECENT_PUBLIC_OFFERS = 3
+RECENT_PUBLIC_OFFERS_DAYS = 30
 
 
 def _timestamp(value) -> str:
@@ -129,12 +129,26 @@ def market_floors(offers: list[dict], exclude_asset_ids: set[str], to_eur_cents)
     return floors
 
 
-def recent_public_offer_price(prices: list[dict], to_eur_cents) -> tuple[float | None, list[float]]:
-    """Mediana de las últimas ofertas públicas completadas (SINGLE_BUY_OFFER)."""
+def _parse_date(value) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def recent_public_offer_price(
+    prices: list[dict], to_eur_cents, *, now: datetime | None = None,
+) -> tuple[float | None, list[float]]:
+    """La más baja de las 3 últimas ofertas públicas completadas (SINGLE_BUY_OFFER) del último mes."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_PUBLIC_OFFERS_DAYS)
     values = []
     for price in sorted(prices or [], key=lambda item: str(item.get("date") or ""), reverse=True):
         deal = price.get("deal") or {}
         if deal.get("__typename") != "TokenOffer" or deal.get("type") != "SINGLE_BUY_OFFER":
+            continue
+        when = _parse_date(price.get("date"))
+        if when is None or when < since:
             continue
         cents = to_eur_cents(price.get("amounts"))
         if cents is None or cents <= 0:
@@ -142,7 +156,7 @@ def recent_public_offer_price(prices: list[dict], to_eur_cents) -> tuple[float |
         values.append(round(int(cents) / 100, 2))
         if len(values) == RECENT_PUBLIC_OFFERS:
             break
-    return (round(statistics.median(values), 2) if values else None), values
+    return (min(values) if values else None), values
 
 
 def value_card(card: dict, floors: dict, recent: float | None, recent_values: list[float] | None = None) -> dict:
