@@ -1,0 +1,130 @@
+from datetime import datetime
+from decimal import Decimal
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from dashboard.management.commands.process_sales_queue import process_next_card_valuation
+from dashboard.models import CardValuationJob, MovementSnapshot
+from web_services.card_valuation import (
+    card_ledger, ledger_counts, market_floors, recent_public_offer_price, value_card,
+)
+
+
+def card(asset_id, rarity="rare", in_season=True, player=None, slug=None):
+    return {
+        "asset_id": asset_id, "rarity": rarity, "in_season": in_season, "season_year": 2026,
+        "player": player or asset_id.title(), "player_slug": slug or asset_id,
+    }
+
+
+def eur(amounts):
+    return (amounts or {}).get("eurCents")
+
+
+class CardLedgerTests(TestCase):
+    def test_ledger_keeps_only_cards_whose_ownership_changed_in_the_period(self):
+        bought, sold_before, flipped, crafted = card("bought"), card("old", "limited"), card("flip"), card("craft", "super_rare", False)
+        movements = [
+            {"occurred_at": "2026-09-01T10:00:00Z", "direction": "purchase", "cash_direction": "purchase", "cards": [bought], "received_cards": [bought]},
+            {"occurred_at": "2026-09-02T10:00:00Z", "direction": "sale", "cash_direction": "sale", "cards": [sold_before], "sent_cards": [sold_before]},
+            {"occurred_at": "2026-09-03T10:00:00Z", "direction": "purchase", "cash_direction": "purchase", "cards": [flipped], "received_cards": [flipped]},
+            {"occurred_at": "2026-09-04T10:00:00Z", "direction": "sale", "cash_direction": "sale", "cards": [flipped], "sent_cards": [flipped]},
+            {"occurred_at": "2026-09-05T10:00:00Z", "direction": "craft", "cash_direction": "other", "cards": [crafted], "received_cards": [crafted]},
+        ]
+
+        ledger = card_ledger(movements)
+
+        self.assertEqual([item["asset_id"] for item in ledger["gained"]], ["bought", "craft"])
+        self.assertEqual([item["asset_id"] for item in ledger["lost"]], ["old"])
+        self.assertEqual(ledger_counts(ledger["gained"]), [
+            {"rarity": "rare", "label": "rojas", "count": 1, "in_season": 1, "classic": 0},
+            {"rarity": "super_rare", "label": "azules", "count": 1, "in_season": 0, "classic": 1},
+        ])
+
+    def test_value_is_the_lowest_of_floor_lower_rarity_multiple_and_public_offers(self):
+        offers = [
+            {"senderSide": {"anyCards": [{"assetId": "a", "rarityTyped": "limited", "inSeasonEligible": True}]}, "receiverSide": {"amounts": {"eurCents": 100}}},
+            {"senderSide": {"anyCards": [{"assetId": "b", "rarityTyped": "rare", "inSeasonEligible": True}]}, "receiverSide": {"amounts": {"eurCents": 730}}},
+            {"senderSide": {"anyCards": [{"assetId": "mine", "rarityTyped": "rare", "inSeasonEligible": True}]}, "receiverSide": {"amounts": {"eurCents": 200}}},
+        ]
+        floors = market_floors(offers, {"mine"}, eur)
+        prices = [
+            {"date": "2026-12-01", "amounts": {"eurCents": 900}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
+            {"date": "2026-12-03", "amounts": {"eurCents": 520}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
+            {"date": "2026-12-04", "amounts": {"eurCents": 100}, "deal": {"__typename": "TokenAuction"}},
+            {"date": "2026-12-02", "amounts": {"eurCents": 600}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
+            {"date": "2026-11-01", "amounts": {"eurCents": 50}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
+        ]
+        recent, values = recent_public_offer_price(prices, eur)
+
+        result = value_card(card("mine"), floors, recent, values)
+
+        # Suelo 7,30 · 4,5 × 1,00 = 4,50 · mediana de 5,20/6,00/9,00 = 6,00 → 4,50.
+        self.assertEqual(values, [5.2, 6.0, 9.0])
+        self.assertEqual(result["references"], {"floor": 7.3, "lower_multiple": 4.5, "public_offers": 6.0})
+        self.assertEqual((result["value"], result["basis"]), (4.5, "lower_multiple"))
+        self.assertEqual(value_card(card("x", "limited"), floors, None)["value"], 1.0)
+        self.assertIsNone(value_card(card("y", "limited", False), floors, None)["value"])
+
+
+class CardValuationViewTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="burguis", password="test")
+        self.client.force_login(self.user)
+        self.bought = card("bought", player="Pedri")
+        self.old = card("old", "limited", player="Nico")
+        MovementSnapshot.objects.create(
+            user=self.user, source_version=23, refreshed_at=datetime.now(tz=ZoneInfo("Europe/Madrid")),
+            movements=[
+                {"id": "buy", "occurred_at": "2026-09-01T10:00:00Z", "direction": "purchase", "cash_direction": "purchase", "category": "other",
+                 "cards": [self.bought], "received_cards": [self.bought], "gross_eur": 8.0, "net_eur": 8.0, "credits_eur": 2.0, "list_price_eur": 10.0},
+                {"id": "sell", "occurred_at": "2026-09-02T10:00:00Z", "direction": "sale", "cash_direction": "sale", "category": "other",
+                 "cards": [self.old], "sent_cards": [self.old], "gross_eur": 3.0, "net_eur": 3.0},
+            ],
+        )
+
+    def test_purchases_show_full_price_and_credits_while_balance_uses_cash(self):
+        response = self.client.get(reverse("movements"), {"category": "all"})
+        totals = response.context["totals"]
+        self.assertEqual(totals["purchases"], Decimal("10.0"))
+        self.assertEqual(totals["purchase_credits"], Decimal("2.0"))
+        self.assertEqual(totals["balance"], Decimal("-5.0"))
+        self.assertContains(response, "*2,00 € con créditos")
+
+    def test_summary_adds_value_of_cards_gained_and_subtracts_cards_lost(self):
+        CardValuationJob.objects.create(
+            user=self.user, status=CardValuationJob.Status.SUCCEEDED, finished_at=datetime.now(tz=ZoneInfo("Europe/Madrid")),
+            values={"bought": {"value": 12.5, "references": {}}, "old": {"value": 1.5, "references": {}}},
+        )
+        response = self.client.get(reverse("movements"), {"category": "all"})
+        summary = response.context["card_summary"]
+        self.assertEqual(summary["gained_value"]["total"], 12.5)
+        self.assertEqual(summary["lost_value"]["total"], 1.5)
+        self.assertEqual(summary["result"], Decimal("6.0"))
+        self.assertContains(response, "+1 rojas")
+        self.assertContains(response, "−1 amarillas")
+
+    def test_summary_without_valuation_offers_the_button(self):
+        response = self.client.get(reverse("movements"), {"category": "all"})
+        self.assertIsNone(response.context["card_summary"]["result"])
+        self.assertContains(response, "Calcular valor")
+
+    @patch("dashboard.management.commands.process_sales_queue.collect_card_values")
+    def test_button_queues_a_background_valuation_of_history_cards(self, collect):
+        collect.return_value = {"values": {"bought": {"value": 3.0}}, "failed_players": [], "computed_at": "x"}
+        response = self.client.post(reverse("enqueue_card_valuation"))
+        self.assertEqual(response.status_code, 202)
+        again = self.client.post(reverse("enqueue_card_valuation"))
+        self.assertEqual(again.json()["id"], response.json()["id"])
+
+        job = process_next_card_valuation()
+
+        self.assertEqual(job.status, CardValuationJob.Status.SUCCEEDED)
+        self.assertEqual({item["asset_id"] for item in collect.call_args.args[0]}, {"bought", "old"})
+        self.assertEqual(job.values, {"bought": {"value": 3.0}})
+        status = self.client.get(reverse("card_valuation_status"), {"id": job.id}).json()["job"]
+        self.assertEqual(status["status"], "succeeded")

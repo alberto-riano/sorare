@@ -26,6 +26,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from web_services.config_files import SorarePaths, load_telegram_alert_payload, save_telegram_alert_payload
 from web_services.process_runner import BidRequest, run_auction_value_alert, run_bid_scheduler, run_market_listing_alert, run_telegram_alert
+from web_services.card_valuation import card_ledger, ledger_counts, ledger_value
 from web_services.movement_history import build_crafting_history, build_trade_cycles, competition_rarities_from_market
 from web_services.sales_inventory import collection_display_name
 from .forms import BatchBidForm, BatchDelistForm, BatchSaleForm, BidScheduleForm, InlineBidForm, TelegramSettingsForm
@@ -34,7 +35,7 @@ from .models import (
     DelistBatchItem, DelistBatchJob,
     InstantPurchaseRefreshJob, InstantPurchaseSnapshot, MovementSnapshot, MovementSyncJob,
     PublicRewardSnapshot, PublicRewardSyncJob,
-    OpportunityRefreshJob, OpportunitySnapshot, SaleBatchItem, SaleBatchJob, SaleProposalJob,
+    CardValuationJob, OpportunityRefreshJob, OpportunitySnapshot, SaleBatchItem, SaleBatchJob, SaleProposalJob,
     LineupInventory, LineupRefreshJob, SalesInventory, SalesRefreshJob,
 )
 
@@ -680,6 +681,46 @@ def _requested_history_start(value, *, fallback=DEFAULT_MOVEMENT_START_DATE):
     return parsed
 
 
+def _purchase_price(row):
+    """Precio completo de una compra: lo pagado más lo cubierto con créditos."""
+    if row.get("list_price_eur") is not None:
+        return Decimal(str(row.get("list_price_eur") or 0))
+    return Decimal(str(row.get("gross_eur") or 0))
+
+
+def _card_valuation_payload(job):
+    if not job:
+        return None
+    return {
+        "id": job.id,
+        "status": job.status,
+        "processed_count": job.processed_count,
+        "total_count": job.total_count,
+        "percent": round(job.processed_count * 100 / job.total_count) if job.total_count else 0,
+        "progress_label": job.progress_label,
+        "error": job.error,
+    }
+
+
+@require_POST
+def enqueue_card_valuation(request):
+    active = CardValuationJob.objects.filter(
+        user=request.user,
+        status__in=(CardValuationJob.Status.QUEUED, CardValuationJob.Status.RUNNING),
+    ).first()
+    job = active or CardValuationJob.objects.create(user=request.user)
+    return JsonResponse(_card_valuation_payload(job), status=202)
+
+
+@require_GET
+def card_valuation_status(request):
+    jobs = CardValuationJob.objects.filter(user=request.user)
+    job_id = str(request.GET.get("id", ""))
+    job = jobs.filter(pk=job_id).first() if job_id.isdigit() else None
+    job = job or jobs.order_by("-created_at").first()
+    return JsonResponse({"job": _card_valuation_payload(job)})
+
+
 def movements(request):
     category = request.GET.get("category", "all")
     if category not in {"laliga_inseason", "trading", "crafting", "reward", "other", "all"}:
@@ -1009,16 +1050,16 @@ def movements(request):
         "essence_spent_other_rare": essence_spent_other["rare"],
         "essence_spent_other_super_rare": essence_spent_other["super_rare"],
         "essence_spent_other": sum(essence_spent_other.values()),
-        "purchases": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases),
+        "purchases": sum(_purchase_price(row) for row in purchases),
         "sales_gross": sum(Decimal(str(row.get("gross_eur") or 0)) for row in sales),
         "sales_net": sum(Decimal(str(row.get("net_eur") or 0)) for row in sales),
         "fees": sum(Decimal(str(row.get("fee_eur") or 0)) for row in summary_rows),
         "purchase_count": len(purchases),
         # Lo que Sorare no cobró de la puja o el precio (créditos de conversión).
         "purchase_credits": sum(Decimal(str(row.get("credits_eur") or 0)) for row in purchases),
-        "purchases_inseason": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_inseason),
-        "purchases_classic": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_classic),
-        "purchases_mixed": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_mixed),
+        "purchases_inseason": sum(_purchase_price(row) for row in purchases_inseason),
+        "purchases_classic": sum(_purchase_price(row) for row in purchases_classic),
+        "purchases_mixed": sum(_purchase_price(row) for row in purchases_mixed),
         "sales_inseason": sum(Decimal(str(row.get("net_eur") or 0)) for row in sales_inseason),
         "sales_classic": sum(Decimal(str(row.get("net_eur") or 0)) for row in sales_classic),
         "sales_mixed": sum(Decimal(str(row.get("net_eur") or 0)) for row in sales_mixed),
@@ -1062,6 +1103,43 @@ def movements(request):
             - sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases)
         ),
     }
+    # Saldo de cartas del periodo y su valor según la última valoración guardada.
+    ledger = card_ledger([
+        row for row in cycle_source_rows if row.get("category") != "essence_spent"
+    ]) if (
+        category == "all" and not public_rewards and not (direction or rarity or seasonality)
+    ) else {"gained": [], "lost": []}
+    valuation_job = None
+    active_valuation = None
+    if not public_rewards:
+        valuation_job = CardValuationJob.objects.filter(
+            user=request.user, status=CardValuationJob.Status.SUCCEEDED,
+        ).order_by("-finished_at").first()
+        active_valuation = CardValuationJob.objects.filter(
+            user=request.user,
+            status__in=(CardValuationJob.Status.QUEUED, CardValuationJob.Status.RUNNING),
+        ).order_by("-created_at").first()
+    card_summary = None
+    if ledger["gained"] or ledger["lost"]:
+        values = dict(valuation_job.values) if valuation_job else {}
+        gained_value = ledger_value(ledger["gained"], values) if valuation_job else None
+        lost_value = ledger_value(ledger["lost"], values) if valuation_job else None
+        for cards in (ledger["gained"], ledger["lost"]):
+            for card in cards:
+                card["valuation"] = values.get(card["key"])
+        card_summary = {
+            "gained": ledger["gained"],
+            "lost": ledger["lost"],
+            "gained_counts": ledger_counts(ledger["gained"]),
+            "lost_counts": ledger_counts(ledger["lost"]),
+            "gained_value": gained_value,
+            "lost_value": lost_value,
+            "result": (
+                totals["balance"] + Decimal(str(gained_value["total"])) - Decimal(str(lost_value["total"]))
+                if valuation_job else None
+            ),
+        }
+
     try:
         per_page = int(request.GET.get("per_page", 25))
     except ValueError:
@@ -1132,6 +1210,9 @@ def movements(request):
         "tab_query_trading": tab_queries["trading"],
         "tab_query_crafting": tab_queries["crafting"],
         "tab_query_reward": tab_queries["reward"],
+        "card_summary": card_summary,
+        "valuation_job": valuation_job,
+        "active_valuation": active_valuation,
         "history_start_date": history_start_date,
         "history_rebuild_needed": history_rebuild_needed,
         "requested_start_date": requested_start_date,

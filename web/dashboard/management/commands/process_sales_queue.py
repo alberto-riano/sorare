@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from dashboard.models import (
     SaleProposalJob,
+    CardValuationJob,
     AuctionRefreshJob, BidBatchItem, DelistBatchItem, DelistBatchJob, MovementSnapshot, MovementSyncJob, SaleBatchItem, SaleBatchJob,
     InstantPurchaseRefreshJob, InstantPurchaseSnapshot, OpportunityRefreshJob, OpportunitySnapshot,
     PublicRewardSnapshot, PublicRewardSyncJob,
@@ -17,6 +18,7 @@ from dashboard.views import PATHS
 from web_services.movement_history import collect_movement_history, collect_public_reward_history
 from web_services.process_runner import run_card_delist, run_card_sale, sale_error_message
 from web_services.sale_proposals import collect_sale_proposals
+from web_services.card_valuation import collect_card_values, valuation_cards
 from web_services.sales_inventory import collect_active_listing_state, collect_sales_inventory, merge_active_listing_state
 
 
@@ -329,6 +331,45 @@ def process_next_refresh():
     job.save(update_fields=(
         "status", "card_count", "processed_count", "total_count",
         "progress_label", "error", "finished_at",
+    ))
+    return job
+
+
+def process_next_card_valuation():
+    """Valora todas las cartas del historial de movimientos (solo lectura)."""
+    with transaction.atomic():
+        job = CardValuationJob.objects.select_for_update().filter(status=CardValuationJob.Status.QUEUED).first()
+        if not job:
+            return None
+        job.status = CardValuationJob.Status.RUNNING
+        job.started_at = timezone.now()
+        job.progress_label = "Preparando las cartas del historial"
+        job.save(update_fields=("status", "started_at", "progress_label"))
+
+    try:
+        def save_progress(processed, total, label):
+            CardValuationJob.objects.filter(pk=job.pk).update(
+                processed_count=processed,
+                total_count=total,
+                progress_label=str(label)[:180],
+            )
+
+        snapshot = MovementSnapshot.objects.filter(user=job.user).first()
+        cards = valuation_cards(list(snapshot.movements if snapshot else []))
+        result = collect_card_values(cards, progress=save_progress)
+        job.refresh_from_db(fields=("processed_count", "total_count"))
+        job.values = result["values"]
+        job.failed_players = result["failed_players"]
+        job.card_count = len(cards)
+        job.progress_label = f"{len(cards)} cartas valoradas"
+        job.status = CardValuationJob.Status.SUCCEEDED
+    except Exception as exc:
+        job.status = CardValuationJob.Status.FAILED
+        job.progress_label = "Cálculo interrumpido"
+        job.error = f"No se pudo calcular el valor de las cartas: {exc}"[:2000]
+    job.finished_at = timezone.now()
+    job.save(update_fields=(
+        "status", "values", "failed_players", "card_count", "progress_label", "error", "finished_at",
     ))
     return job
 
@@ -747,6 +788,11 @@ class Command(BaseCommand):
             error="El cálculo se interrumpió; vuelve a pulsar «Calcular propuestas».",
             finished_at=timezone.now(),
         )
+        CardValuationJob.objects.filter(status=CardValuationJob.Status.RUNNING).update(
+            status=CardValuationJob.Status.FAILED,
+            error="El cálculo se interrumpió; vuelve a pulsar «Calcular valor».",
+            finished_at=timezone.now(),
+        )
         LineupRefreshJob.objects.filter(status=LineupRefreshJob.Status.RUNNING).update(
             status=LineupRefreshJob.Status.FAILED,
             error="La actualización se interrumpió; el inventario anterior sigue disponible.",
@@ -779,6 +825,7 @@ class Command(BaseCommand):
                 or process_next_lineup_refresh()
                 or process_next_refresh()
                 or process_next_sale_proposal()
+                or process_next_card_valuation()
                 or process_next_movement_sync()
                 or process_next_public_reward_sync()
                 or process_next_sale()

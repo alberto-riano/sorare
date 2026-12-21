@@ -364,6 +364,32 @@ class SaleProposalJob(models.Model):
         ordering = ("created_at",)
 
 
+class CardValuationJob(models.Model):
+    """Valoración bajo demanda de las cartas del historial de movimientos."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "En cola"
+        RUNNING = "running", "Calculando"
+        SUCCEEDED = "succeeded", "Completado"
+        FAILED = "failed", "Fallido"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sorare_card_valuation_jobs")
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    processed_count = models.PositiveIntegerField(default=0)
+    total_count = models.PositiveIntegerField(default=0)
+    card_count = models.PositiveIntegerField(default=0)
+    progress_label = models.CharField(max_length=180, blank=True)
+    values = models.JSONField(default=dict, blank=True)
+    failed_players = models.JSONField(default=list, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+
 class SaleBatchJob(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued", "En cola"

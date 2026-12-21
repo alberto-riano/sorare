@@ -104,12 +104,44 @@
     <article class="panel craft-kpi"><span><i class="fas fa-coins"></i> Recibido identificado</span><strong class="is-in">+{{ totals.craft_received|floatformat:2 }} €</strong><small>Solo importes que pueden atribuirse a una carta</small></article>
     <article class="panel craft-kpi"><span><i class="fas fa-gem"></i> Esencia gastada fuera de crafteos</span><div class="essence-kpi-values"><strong class="rarity-limited"><i class="fas fa-gem"></i> {{ totals.essence_spent_other_limited }}</strong><strong class="rarity-rare"><i class="fas fa-gem"></i> {{ totals.essence_spent_other_rare }}</strong><strong class="rarity-super_rare"><i class="fas fa-gem"></i> {{ totals.essence_spent_other_super_rare }}</strong></div><small>Pistas de crafteo, entradas a torneos y crafteos rechazados</small></article>
     {% else %}
-    <article class="panel spend-split-kpi"><span><i class="fas fa-cart-shopping"></i> Compras</span><div><strong><small>In-Season</small>−{{ totals.purchases_inseason|floatformat:2 }} €</strong><strong><small>Classic</small>−{{ totals.purchases_classic|floatformat:2 }} €</strong></div>{% if totals.purchases_mixed %}<small>−{{ totals.purchases_mixed|floatformat:2 }} € en lotes mixtos · {{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %}</small>{% else %}<small>{{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %} · lo pagado</small>{% endif %}{% if totals.purchase_credits %}<small class="purchase-credits">−{{ totals.purchase_credits|floatformat:2 }} € ahorrados con créditos</small>{% endif %}</article>
+    <article class="panel spend-split-kpi"><span><i class="fas fa-cart-shopping"></i> Compras</span><div><strong><small>In-Season</small>−{{ totals.purchases_inseason|floatformat:2 }} €</strong><strong><small>Classic</small>−{{ totals.purchases_classic|floatformat:2 }} €</strong></div>{% if totals.purchases_mixed %}<small>−{{ totals.purchases_mixed|floatformat:2 }} € en lotes mixtos · {{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %}</small>{% else %}<small>{{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %} · precio total</small>{% endif %}{% if totals.purchase_credits %}<small class="purchase-credits">*{{ totals.purchase_credits|floatformat:2 }} € con créditos</small>{% endif %}</article>
     <article class="panel sale-split-kpi"><span><i class="fas fa-tag"></i> Ventas</span><div><strong><small>In-Season</small>+{{ totals.sales_inseason|floatformat:2 }} €</strong><strong><small>Classic</small>+{{ totals.sales_classic|floatformat:2 }} €</strong></div>{% if totals.sales_mixed %}<small>+{{ totals.sales_mixed|floatformat:2 }} € en lotes mixtos · {{ totals.sale_count }} {% if totals.sale_count == 1 %}operación{% else %}operaciones{% endif %}</small>{% else %}<small>{{ totals.sale_count }} {% if totals.sale_count == 1 %}operación{% else %}operaciones{% endif %} · importe recibido</small>{% endif %}</article>
     <article class="panel"><span><i class="fas fa-right-left"></i> Intercambios</span><strong>{{ totals.trade_count }}</strong><small>+{{ totals.trade_cash_in|floatformat:2 }} € recibidos · −{{ totals.trade_cash_out|floatformat:2 }} € enviados</small></article>
-    <article class="panel"><span><i class="fas fa-scale-balanced"></i> Balance de efectivo</span><strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{% if totals.balance > 0 %}+{% endif %}{{ totals.balance|floatformat:2 }} €</strong><small>Ventas e intercambios menos compras</small></article>
+    <article class="panel"><span><i class="fas fa-scale-balanced"></i> Balance de efectivo</span><strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{% if totals.balance > 0 %}+{% endif %}{{ totals.balance|floatformat:2 }} €</strong><small>Ventas e intercambios menos compras{% if totals.purchase_credits %} (sin lo pagado con créditos){% endif %}</small></article>
     <article class="panel reward-cash-kpi"><span><i class="fas fa-trophy"></i> Premios en dinero</span><strong class="is-in">+{{ totals.reward_money_in_window|floatformat:2 }} €</strong><small>Recompensas monetarias en el periodo</small></article>
     {% endif %}
+  </section>
+  {% endif %}
+
+  {% if selected_category == 'all' and not public_manager and card_summary %}
+  <section class="panel card-ledger reveal" id="cardLedger">
+    <div class="card-ledger-head">
+      <div><p class="kicker">Saldo de cartas del periodo</p>
+        <h2>{% for row in card_summary.gained_counts %}<span class="ledger-chip rarity-{{ row.rarity }}">+{{ row.count }} {{ row.label }}</span>{% endfor %}{% for row in card_summary.lost_counts %}<span class="ledger-chip is-lost rarity-{{ row.rarity }}">−{{ row.count }} {{ row.label }}</span>{% endfor %}</h2>
+        <small>{% for row in card_summary.gained_counts %}+{{ row.count }} {{ row.label }}: {{ row.in_season }} In-Season · {{ row.classic }} Classic{% if not forloop.last %} — {% endif %}{% endfor %}{% if card_summary.lost_counts %} | {% for row in card_summary.lost_counts %}−{{ row.count }} {{ row.label }}: {{ row.in_season }} In-Season · {{ row.classic }} Classic{% if not forloop.last %} — {% endif %}{% endfor %}{% endif %}</small>
+      </div>
+      <div class="card-ledger-actions">
+        <button class="btn btn-accent" id="valueCards" type="button" {% if active_valuation %}disabled{% endif %}><i class="fas fa-calculator {% if active_valuation %}fa-spin{% endif %}"></i> <span>{% if active_valuation %}Calculando…{% else %}Calcular valor{% endif %}</span></button>
+        <small id="valueCardsText">{% if active_valuation %}{{ active_valuation.progress_label|default:'En cola…' }}{% elif valuation_job %}Calculado el {{ valuation_job.finished_at|date:'d/m/Y H:i' }}{% else %}Sin calcular: tarda unos minutos{% endif %}</small>
+      </div>
+    </div>
+    {% if valuation_job %}
+    <div class="card-ledger-result">
+      <span>Balance de efectivo <strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{{ totals.balance|floatformat:2 }} €</strong></span>
+      <b>+</b><span>Cartas que tienes ahora <strong class="is-in">{{ card_summary.gained_value.total|floatformat:2 }} €</strong>{% if card_summary.gained_value.unvalued or card_summary.gained_value.missing %}<small>{{ card_summary.gained_value.unvalued|add:card_summary.gained_value.missing }} sin valorar</small>{% endif %}</span>
+      <b>−</b><span>Cartas que ya no tienes <strong class="is-out">{{ card_summary.lost_value.total|floatformat:2 }} €</strong>{% if card_summary.lost_value.unvalued or card_summary.lost_value.missing %}<small>{{ card_summary.lost_value.unvalued|add:card_summary.lost_value.missing }} sin valorar</small>{% endif %}</span>
+      <b>=</b><span>Resultado <strong class="{% if card_summary.result < 0 %}is-out{% else %}is-in{% endif %}">{{ card_summary.result|floatformat:2 }} €</strong></span>
+    </div>
+    {% if valuation_job.failed_players %}<small class="card-ledger-note">No se pudo consultar: {{ valuation_job.failed_players|join:", " }}</small>{% endif %}
+    {% endif %}
+    <details class="card-ledger-detail">
+      <summary>Ver cartas ({{ card_summary.gained|length }} ganadas · {{ card_summary.lost|length }} perdidas)</summary>
+      <div class="card-ledger-columns">
+        <div><h3>Tienes ahora</h3>{% for card in card_summary.gained %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
+        <div><h3>Ya no tienes</h3>{% for card in card_summary.lost %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
+      </div>
+      <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la mediana de sus 3 últimas ofertas públicas.</small>
+    </details>
   </section>
   {% endif %}
 
@@ -177,7 +209,7 @@
             <td class="movement-amount">
               {% if movement.direction == 'trade' %}{% if movement.cash_direction == 'sale' %}<span><small>Importe</small><strong>{{ movement.gross_eur|floatformat:2 }} €</strong></span><span><small>Recibido</small><strong class="is-in">{{ movement.net_eur|floatformat:2 }} €</strong></span>{% if movement.fee_eur %}<em>−{{ movement.fee_eur|floatformat:2 }} € comisión</em>{% endif %}{% elif movement.cash_direction == 'purchase' %}<span><small>Efectivo enviado</small><strong class="is-out">{{ movement.net_eur|floatformat:2 }} €</strong></span>{% else %}<strong>Sin efectivo</strong>{% endif %}
               {% elif movement.direction == 'sale' %}<span><small>Pagado</small><strong>{{ movement.gross_eur|floatformat:2 }} €</strong></span><span><small>Recibido</small><strong class="is-in">{{ movement.net_eur|floatformat:2 }} €</strong></span>{% if movement.fee_eur %}<em>−{{ movement.fee_eur|floatformat:2 }} € comisión</em>{% endif %}
-              {% elif movement.direction == 'purchase' %}<span><small>{% if movement.list_price_eur %}Pagado{% else %}Precio{% endif %}</small><strong class="is-out">{{ movement.gross_eur|floatformat:2 }} €</strong></span>{% if movement.list_price_eur %}<em>Precio {{ movement.list_price_eur|floatformat:2 }} € · −{{ movement.credits_eur|floatformat:2 }} € con créditos</em>{% endif %}
+              {% elif movement.direction == 'purchase' %}<span><small>Precio</small><strong class="is-out">{% if movement.list_price_eur %}{{ movement.list_price_eur|floatformat:2 }}{% else %}{{ movement.gross_eur|floatformat:2 }}{% endif %} €</strong></span>{% if movement.credits_eur %}<em>*{{ movement.credits_eur|floatformat:2 }} € con créditos</em>{% endif %}
               {% elif movement.reward_type == 'money' %}<span><small>Recibido</small><strong class="is-in">{{ movement.gross_eur|floatformat:2 }} €</strong></span>{% elif movement.reward_type == 'essence' %}<span><small>Recibido</small><strong class="reward-value rarity-{{ movement.reward_rarity }}">+{{ movement.essence_quantity }} Esencia</strong></span>{% elif movement.reward_type == 'card' %}<strong class="reward-value reward-card-value"><i class="fas fa-clone"></i> {{ movement.cards|length }} carta{{ movement.cards|length|pluralize:"s" }}</strong>{% elif movement.reward_type == 'item' %}<span><small>Recibido</small><strong class="reward-value reward-item-value">+{{ movement.reward_item_label }}</strong></span>{% else %}<strong>—</strong>{% endif %}
             </td>
           </tr>
@@ -199,6 +231,41 @@
 </div>
 
 <script>
+(function () {
+  var valueButton = document.getElementById('valueCards');
+  if (!valueButton) return;
+  var valueText = document.getElementById('valueCardsText');
+  var valueCsrf = '{{ csrf_token }}';
+  var valueJob = {% if active_valuation %}{{ active_valuation.id }}{% else %}null{% endif %};
+  function pollValue() {
+    fetch('{% url "card_valuation_status" %}' + (valueJob ? '?id=' + valueJob : ''), {credentials: 'same-origin'})
+      .then(function (response) { return response.json(); })
+      .then(function (payload) {
+        var job = payload.job;
+        if (!job) return;
+        if (job.status === 'queued' || job.status === 'running') {
+          valueText.textContent = (job.total_count ? job.processed_count + ' de ' + job.total_count + ' jugadores · ' : '') + (job.progress_label || 'En cola…');
+          window.setTimeout(pollValue, 2500);
+          return;
+        }
+        if (job.status === 'succeeded') { window.location.reload(); return; }
+        valueText.textContent = job.error || 'No se pudo calcular';
+        valueButton.disabled = false;
+        valueButton.querySelector('i').classList.remove('fa-spin');
+        valueButton.querySelector('span').textContent = 'Reintentar';
+      });
+  }
+  valueButton.addEventListener('click', function () {
+    valueButton.disabled = true;
+    valueButton.querySelector('i').classList.add('fa-spin');
+    valueButton.querySelector('span').textContent = 'Calculando…';
+    valueText.textContent = 'En cola…';
+    fetch('{% url "enqueue_card_valuation" %}', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': valueCsrf}})
+      .then(function (response) { return response.json(); })
+      .then(function (payload) { valueJob = payload.id; pollValue(); });
+  });
+  if (valueJob) pollValue();
+})();
 (function () {
   var button = document.getElementById('syncMovements');
   var expandButton = document.getElementById('expandMovementHistory');
