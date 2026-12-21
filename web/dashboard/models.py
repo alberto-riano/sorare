@@ -374,6 +374,8 @@ class CardValuationJob(models.Model):
         FAILED = "failed", "Fallido"
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sorare_card_valuation_jobs")
+    # Vacío = tus propias cartas; si no, el manager público cuya vista se valora.
+    manager_slug = models.CharField(max_length=180, blank=True, default="", db_index=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.QUEUED, db_index=True)
     processed_count = models.PositiveIntegerField(default=0)
     total_count = models.PositiveIntegerField(default=0)

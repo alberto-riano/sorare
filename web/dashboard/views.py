@@ -702,19 +702,25 @@ def _card_valuation_payload(job):
     }
 
 
+def _valuation_manager(value) -> str:
+    return PUBLIC_REWARD_MANAGER_SLUG if str(value or "") == PUBLIC_REWARD_MANAGER_SLUG else ""
+
+
 @require_POST
 def enqueue_card_valuation(request):
+    manager_slug = _valuation_manager(request.POST.get("manager"))
     active = CardValuationJob.objects.filter(
         user=request.user,
+        manager_slug=manager_slug,
         status__in=(CardValuationJob.Status.QUEUED, CardValuationJob.Status.RUNNING),
     ).first()
-    job = active or CardValuationJob.objects.create(user=request.user)
+    job = active or CardValuationJob.objects.create(user=request.user, manager_slug=manager_slug)
     return JsonResponse(_card_valuation_payload(job), status=202)
 
 
 @require_GET
 def card_valuation_status(request):
-    jobs = CardValuationJob.objects.filter(user=request.user)
+    jobs = CardValuationJob.objects.filter(user=request.user, manager_slug=_valuation_manager(request.GET.get("manager")))
     job_id = str(request.GET.get("id", ""))
     job = jobs.filter(pk=job_id).first() if job_id.isdigit() else None
     job = job or jobs.order_by("-created_at").first()
@@ -1107,18 +1113,19 @@ def movements(request):
     ledger = card_ledger([
         row for row in cycle_source_rows if row.get("category") != "essence_spent"
     ]) if (
-        category == "all" and not public_rewards and not (direction or rarity or seasonality)
+        category == "all" and not (direction or rarity or seasonality)
     ) else {"gained": [], "lost": []}
     valuation_job = None
     active_valuation = None
-    if not public_rewards:
-        valuation_job = CardValuationJob.objects.filter(
-            user=request.user, status=CardValuationJob.Status.SUCCEEDED,
-        ).order_by("-finished_at").first()
-        active_valuation = CardValuationJob.objects.filter(
-            user=request.user,
-            status__in=(CardValuationJob.Status.QUEUED, CardValuationJob.Status.RUNNING),
-        ).order_by("-created_at").first()
+    valuation_manager = selected_manager if public_rewards else ""
+    valuation_job = CardValuationJob.objects.filter(
+        user=request.user, manager_slug=valuation_manager, status=CardValuationJob.Status.SUCCEEDED,
+    ).order_by("-finished_at").first()
+    active_valuation = CardValuationJob.objects.filter(
+        user=request.user,
+        manager_slug=valuation_manager,
+        status__in=(CardValuationJob.Status.QUEUED, CardValuationJob.Status.RUNNING),
+    ).order_by("-created_at").first()
     card_summary = None
     if ledger["gained"] or ledger["lost"]:
         values = dict(valuation_job.values) if valuation_job else {}

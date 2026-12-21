@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from dashboard.management.commands.process_sales_queue import process_next_card_valuation
-from dashboard.models import CardValuationJob, MovementSnapshot
+from dashboard.models import CardValuationJob, MovementSnapshot, PublicRewardSnapshot
 from web_services.card_valuation import (
     card_ledger, ledger_counts, market_floors, recent_public_offer_price, value_card,
 )
@@ -151,3 +151,28 @@ class CardValuationViewTests(TestCase):
         self.assertEqual(job.values, {"bought": {"value": 3.0}})
         status = self.client.get(reverse("card_valuation_status"), {"id": job.id}).json()["job"]
         self.assertEqual(status["status"], "succeeded")
+
+    @patch("dashboard.management.commands.process_sales_queue.collect_card_values")
+    def test_public_manager_view_has_its_own_ledger_and_valuation(self, collect):
+        rival = card("rival", player="Isco")
+        PublicRewardSnapshot.objects.create(
+            manager_slug="blasco93", manager_nickname="blasco93", source_version=23,
+            refreshed_at=datetime.now(tz=ZoneInfo("Europe/Madrid")),
+            movements=[{"id": "rbuy", "occurred_at": "2026-09-03T10:00:00Z", "direction": "purchase", "cash_direction": "purchase",
+                        "category": "other", "cards": [rival], "gross_eur": 4.0, "net_eur": 4.0}],
+        )
+        collect.return_value = {"values": {"rival": {"value": 6.0, "references": {}}}, "failed_players": [], "computed_at": "x"}
+
+        response = self.client.post(reverse("enqueue_card_valuation"), {"manager": "blasco93"})
+        job = process_next_card_valuation()
+
+        self.assertEqual(job.id, response.json()["id"])
+        self.assertEqual(job.manager_slug, "blasco93")
+        self.assertEqual({item["asset_id"] for item in collect.call_args.args[0]}, {"rival"})
+        page = self.client.get(reverse("movements"), {"category": "all", "manager": "blasco93"})
+        summary = page.context["card_summary"]
+        self.assertEqual([item["key"] for item in summary["gained"]], ["rival"])
+        self.assertEqual(summary["gained_value"]["total"], 6.0)
+        self.assertContains(page, "En otro manager el balance es aproximado")
+        own = self.client.get(reverse("movements"), {"category": "all"})
+        self.assertIsNone(own.context["card_summary"]["result"])

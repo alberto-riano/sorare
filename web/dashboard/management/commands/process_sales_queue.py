@@ -354,7 +354,10 @@ def process_next_card_valuation():
                 progress_label=str(label)[:180],
             )
 
-        snapshot = MovementSnapshot.objects.filter(user=job.user).first()
+        if job.manager_slug:
+            snapshot = PublicRewardSnapshot.objects.filter(manager_slug=job.manager_slug).first()
+        else:
+            snapshot = MovementSnapshot.objects.filter(user=job.user).first()
         cards = valuation_cards(list(snapshot.movements if snapshot else []))
         result = collect_card_values(cards, progress=save_progress)
         job.refresh_from_db(fields=("processed_count", "total_count"))

@@ -113,7 +113,7 @@
   </section>
   {% endif %}
 
-  {% if selected_category == 'all' and not public_manager and card_summary %}
+  {% if selected_category == 'all' and card_summary %}
   <section class="panel card-ledger reveal" id="cardLedger">
     <div class="card-ledger-head">
       <div><p class="kicker">Saldo de cartas del periodo</p>
@@ -141,6 +141,7 @@
         <div><h3>Tienes ahora</h3><div class="card-ledger-list">{% for card in card_summary.gained %}<div class="card-ledger-row" data-name="{{ card.player }}" data-rarity="{{ card.rarity }}" data-value="{% if card.valuation.value != None %}{{ card.valuation.value|stringformat:'.2f' }}{% endif %}"{% if card.valuation.references %} title="{% if card.valuation.references.floor %}Suelo {{ card.valuation.references.floor|floatformat:2 }} € · {% endif %}{% if card.valuation.references.lower_multiple %}4,5 × rareza anterior {{ card.valuation.references.lower_multiple|floatformat:2 }} € · {% endif %}{% if card.valuation.references.public_offers %}Ofertas públicas {{ card.valuation.references.public_offers|floatformat:2 }} €{% endif %}"{% endif %}><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div></div>
         <div><h3>Ya no tienes</h3><div class="card-ledger-list">{% for card in card_summary.lost %}<div class="card-ledger-row" data-name="{{ card.player }}" data-rarity="{{ card.rarity }}" data-value="{% if card.valuation.value != None %}{{ card.valuation.value|stringformat:'.2f' }}{% endif %}"{% if card.valuation.references %} title="{% if card.valuation.references.floor %}Suelo {{ card.valuation.references.floor|floatformat:2 }} € · {% endif %}{% if card.valuation.references.lower_multiple %}4,5 × rareza anterior {{ card.valuation.references.lower_multiple|floatformat:2 }} € · {% endif %}{% if card.valuation.references.public_offers %}Ofertas públicas {{ card.valuation.references.public_offers|floatformat:2 }} €{% endif %}"{% endif %}><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div></div>
       </div>
+      {% if public_manager %}<small class="card-ledger-note">En otro manager el balance es aproximado: Sorare no muestra lo que pagó de verdad ni sus premios en dinero de jornada.</small>{% endif %}
       <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la más baja de sus 3 últimas ventas públicas del último mes (compras instantáneas y ofertas públicas, no subastas ni intercambios). En Classic se tienen en cuenta todas las temporadas Classic del jugador, como hace Sorare. Pasa el ratón por una carta para ver sus referencias.</small>
     </details>
   </section>
@@ -263,9 +264,10 @@
     sortSelect.addEventListener('change', apply);
     apply();
   })();
+  var valueManager = '{% if selected_manager != "me" %}{{ selected_manager }}{% endif %}';
   var valueJob = {% if active_valuation %}{{ active_valuation.id }}{% else %}null{% endif %};
   function pollValue() {
-    fetch('{% url "card_valuation_status" %}' + (valueJob ? '?id=' + valueJob : ''), {credentials: 'same-origin'})
+    fetch('{% url "card_valuation_status" %}?manager=' + encodeURIComponent(valueManager) + (valueJob ? '&id=' + valueJob : ''), {credentials: 'same-origin'})
       .then(function (response) { return response.json(); })
       .then(function (payload) {
         var job = payload.job;
@@ -287,7 +289,7 @@
     valueButton.querySelector('i').classList.add('fa-spin');
     valueButton.querySelector('span').textContent = 'Calculando…';
     valueText.textContent = 'En cola…';
-    fetch('{% url "enqueue_card_valuation" %}', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': valueCsrf}})
+    fetch('{% url "enqueue_card_valuation" %}', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': valueCsrf}, body: new URLSearchParams({manager: valueManager})})
       .then(function (response) { return response.json(); })
       .then(function (payload) { valueJob = payload.id; pollValue(); });
   });
