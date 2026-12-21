@@ -2272,3 +2272,6 @@ body.modal-open { overflow: hidden; }
 .card-ledger-row em { margin-left: auto; font-style: normal; font-weight: 600; }
 .card-ledger-note { color: var(--muted, #6b7280); }
 .purchase-credits { display: block; color: var(--muted, #6b7280); }
+
+.card-ledger-sort { display: inline-flex; white-space: nowrap; gap: .5rem; align-items: center; margin: .5rem 0; font-size: .85rem; color: var(--muted, #9aa); }
+.card-ledger-sort select { background: transparent; color: inherit; border: 1px solid rgba(255,255,255,.2); border-radius: 6px; padding: .2rem .4rem; }

@@ -107,7 +107,7 @@
     <article class="panel spend-split-kpi"><span><i class="fas fa-cart-shopping"></i> Compras</span><div><strong><small>In-Season</small>−{{ totals.purchases_inseason|floatformat:2 }} €</strong><strong><small>Classic</small>−{{ totals.purchases_classic|floatformat:2 }} €</strong></div>{% if totals.purchases_mixed %}<small>−{{ totals.purchases_mixed|floatformat:2 }} € en lotes mixtos · {{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %}</small>{% else %}<small>{{ totals.purchase_count }} {% if totals.purchase_count == 1 %}operación{% else %}operaciones{% endif %} · precio total</small>{% endif %}{% if totals.purchase_credits %}<small class="purchase-credits">*{{ totals.purchase_credits|floatformat:2 }} € con créditos</small>{% endif %}</article>
     <article class="panel sale-split-kpi"><span><i class="fas fa-tag"></i> Ventas</span><div><strong><small>In-Season</small>+{{ totals.sales_inseason|floatformat:2 }} €</strong><strong><small>Classic</small>+{{ totals.sales_classic|floatformat:2 }} €</strong></div>{% if totals.sales_mixed %}<small>+{{ totals.sales_mixed|floatformat:2 }} € en lotes mixtos · {{ totals.sale_count }} {% if totals.sale_count == 1 %}operación{% else %}operaciones{% endif %}</small>{% else %}<small>{{ totals.sale_count }} {% if totals.sale_count == 1 %}operación{% else %}operaciones{% endif %} · importe recibido</small>{% endif %}</article>
     <article class="panel"><span><i class="fas fa-right-left"></i> Intercambios</span><strong>{{ totals.trade_count }}</strong><small>+{{ totals.trade_cash_in|floatformat:2 }} € recibidos · −{{ totals.trade_cash_out|floatformat:2 }} € enviados</small></article>
-    <article class="panel"><span><i class="fas fa-scale-balanced"></i> Balance de efectivo</span><strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{% if totals.balance > 0 %}+{% endif %}{{ totals.balance|floatformat:2 }} €</strong><small>Ventas e intercambios menos compras{% if totals.purchase_credits %} (sin lo pagado con créditos){% endif %}</small></article>
+    <article class="panel"><span><i class="fas fa-scale-balanced"></i> Balance de efectivo</span><strong class="{% if totals.balance < 0 %}is-out{% else %}is-in{% endif %}">{% if totals.balance > 0 %}+{% endif %}{{ totals.balance|floatformat:2 }} €</strong><small>Ventas e intercambios menos lo que pagaste de verdad en compras.{% if totals.purchase_credits %} Los {{ totals.purchase_credits|floatformat:2 }} € pagados con créditos no cuentan como gasto.{% endif %}</small></article>
     <article class="panel reward-cash-kpi"><span><i class="fas fa-trophy"></i> Premios en dinero</span><strong class="is-in">+{{ totals.reward_money_in_window|floatformat:2 }} €</strong><small>Recompensas monetarias en el periodo</small></article>
     {% endif %}
   </section>
@@ -136,11 +136,12 @@
     {% endif %}
     <details class="card-ledger-detail">
       <summary>Ver cartas ({{ card_summary.gained|length }} ganadas · {{ card_summary.lost|length }} perdidas)</summary>
+      <label class="card-ledger-sort">Ordenar por <select id="cardLedgerSort"><option value="value-desc">Valor (mayor primero)</option><option value="value-asc">Valor (menor primero)</option><option value="name">Jugador</option><option value="rarity">Rareza</option></select></label>
       <div class="card-ledger-columns">
-        <div><h3>Tienes ahora</h3>{% for card in card_summary.gained %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
-        <div><h3>Ya no tienes</h3>{% for card in card_summary.lost %}<div class="card-ledger-row"><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div>
+        <div><h3>Tienes ahora</h3><div class="card-ledger-list">{% for card in card_summary.gained %}<div class="card-ledger-row" data-name="{{ card.player }}" data-rarity="{{ card.rarity }}" data-value="{% if card.valuation.value != None %}{{ card.valuation.value|stringformat:'.2f' }}{% endif %}"{% if card.valuation.references %} title="{% if card.valuation.references.floor %}Suelo {{ card.valuation.references.floor|floatformat:2 }} € · {% endif %}{% if card.valuation.references.lower_multiple %}4,5 × rareza anterior {{ card.valuation.references.lower_multiple|floatformat:2 }} € · {% endif %}{% if card.valuation.references.public_offers %}Ofertas públicas {{ card.valuation.references.public_offers|floatformat:2 }} €{% endif %}"{% endif %}><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div></div>
+        <div><h3>Ya no tienes</h3><div class="card-ledger-list">{% for card in card_summary.lost %}<div class="card-ledger-row" data-name="{{ card.player }}" data-rarity="{{ card.rarity }}" data-value="{% if card.valuation.value != None %}{{ card.valuation.value|stringformat:'.2f' }}{% endif %}"{% if card.valuation.references %} title="{% if card.valuation.references.floor %}Suelo {{ card.valuation.references.floor|floatformat:2 }} € · {% endif %}{% if card.valuation.references.lower_multiple %}4,5 × rareza anterior {{ card.valuation.references.lower_multiple|floatformat:2 }} € · {% endif %}{% if card.valuation.references.public_offers %}Ofertas públicas {{ card.valuation.references.public_offers|floatformat:2 }} €{% endif %}"{% endif %}><span class="card-rarity-dot rarity-{{ card.rarity }}"></span>{{ card.player }} <span class="season-mark {% if card.in_season %}is-inseason{% else %}is-classic{% endif %}">{% if card.in_season %}IS{% else %}CL{% endif %}</span><em>{% if card.valuation.value != None %}{{ card.valuation.value|floatformat:2 }} €{% elif card.valuation %}sin referencia{% else %}—{% endif %}</em></div>{% empty %}<p>Ninguna.</p>{% endfor %}</div></div>
       </div>
-      <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la más baja de sus 3 últimas ofertas públicas del último mes.</small>
+      <small class="card-ledger-note">Valor de cada carta: el menor entre su suelo, 4,5 × el suelo de la rareza anterior y la más baja de sus 3 últimas ventas públicas del último mes (compras instantáneas y ofertas públicas, no subastas ni intercambios). En Classic se tienen en cuenta todas las temporadas Classic del jugador, como hace Sorare. Pasa el ratón por una carta para ver sus referencias.</small>
     </details>
   </section>
   {% endif %}
@@ -236,6 +237,32 @@
   if (!valueButton) return;
   var valueText = document.getElementById('valueCardsText');
   var valueCsrf = '{{ csrf_token }}';
+  (function () {
+    var sortSelect = document.getElementById('cardLedgerSort');
+    if (!sortSelect) return;
+    var rarityOrder = {limited: 0, rare: 1, super_rare: 2, unique: 3};
+    function num(row) { var v = row.dataset.value; return v === '' ? null : parseFloat(v); }
+    function byName(a, b) { return a.dataset.name.localeCompare(b.dataset.name, 'es'); }
+    function compare(mode) {
+      return function (a, b) {
+        if (mode === 'name') return byName(a, b);
+        if (mode === 'rarity') return (rarityOrder[a.dataset.rarity] - rarityOrder[b.dataset.rarity]) || byName(a, b);
+        var va = num(a), vb = num(b);
+        if (va === null && vb === null) return byName(a, b);
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return (mode === 'value-asc' ? va - vb : vb - va) || byName(a, b);
+      };
+    }
+    function apply() {
+      document.querySelectorAll('#cardLedger .card-ledger-list').forEach(function (list) {
+        var rows = Array.prototype.slice.call(list.querySelectorAll('.card-ledger-row'));
+        rows.sort(compare(sortSelect.value)).forEach(function (row) { list.appendChild(row); });
+      });
+    }
+    sortSelect.addEventListener('change', apply);
+    apply();
+  })();
   var valueJob = {% if active_valuation %}{{ active_valuation.id }}{% else %}null{% endif %};
   function pollValue() {
     fetch('{% url "card_valuation_status" %}' + (valueJob ? '?id=' + valueJob : ''), {credentials: 'same-origin'})

@@ -8,7 +8,7 @@ sobrevalorar nunca:
   temporada y si es In-Season o Classic).
 * 4,5 veces el suelo de la rareza anterior del mismo jugador (amarilla para roja,
   roja para azul, azul para única).
-* La más baja de las 3 últimas ofertas públicas completadas del último mes.
+* La más baja de las 3 últimas ventas públicas (compra instantánea u oferta pública) del último mes.
 
 Si no hay ninguna referencia, la carta queda sin valorar. Solo se leen datos.
 """
@@ -25,6 +25,7 @@ LOWER_RARITY = {"rare": "limited", "super_rare": "rare", "unique": "super_rare"}
 LOWER_RARITY_MULTIPLE = 4.5
 RECENT_PUBLIC_OFFERS = 3
 RECENT_PUBLIC_OFFERS_DAYS = 30
+PUBLIC_OFFER_TYPES = {"SINGLE_SALE_OFFER", "SINGLE_BUY_OFFER"}
 
 
 def _timestamp(value) -> str:
@@ -104,14 +105,13 @@ def ledger_counts(cards: list[dict]) -> list[dict]:
     return rows
 
 
-def _season_key(card: dict) -> tuple:
-    in_season = bool(card.get("in_season"))
-    # In-Season es siempre la temporada actual; en Classic cada temporada tiene su mercado.
-    return (in_season, None if in_season else card.get("season_year"))
+def _market_key(card: dict) -> bool:
+    # Como Sorare, todas las temporadas Classic de un jugador forman un mismo mercado.
+    return bool(card.get("in_season"))
 
 
 def market_floors(offers: list[dict], exclude_asset_ids: set[str], to_eur_cents) -> dict:
-    """Suelo por (rareza, In-Season, temporada) a partir de las ventas activas de un jugador."""
+    """Suelo por (rareza, In-Season) a partir de las ventas activas de un jugador."""
     floors: dict[tuple, float] = {}
     for offer in offers or []:
         cards = (offer.get("senderSide") or {}).get("anyCards") or []
@@ -123,8 +123,7 @@ def market_floors(offers: list[dict], exclude_asset_ids: set[str], to_eur_cents)
         cents = to_eur_cents((offer.get("receiverSide") or {}).get("amounts"))
         if cents is None or cents <= 0:
             continue
-        in_season = bool(card.get("inSeasonEligible"))
-        key = (str(card.get("rarityTyped") or "").lower(), in_season, None if in_season else card.get("seasonYear"))
+        key = (str(card.get("rarityTyped") or "").lower(), bool(card.get("inSeasonEligible")))
         floors[key] = min(floors.get(key, float("inf")), int(cents) / 100)
     return floors
 
@@ -140,12 +139,17 @@ def _parse_date(value) -> datetime | None:
 def recent_public_offer_price(
     prices: list[dict], to_eur_cents, *, now: datetime | None = None,
 ) -> tuple[float | None, list[float]]:
-    """La más baja de las 3 últimas ofertas públicas completadas (SINGLE_BUY_OFFER) del último mes."""
+    """La más baja de las 3 últimas ventas públicas del último mes.
+
+    Cuenta lo que Sorare muestra como «Public offer»: compras instantáneas
+    (SINGLE_SALE_OFFER) y ofertas públicas (SINGLE_BUY_OFFER). Subastas y
+    ofertas directas (intercambios) no cuentan.
+    """
     since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_PUBLIC_OFFERS_DAYS)
     values = []
     for price in sorted(prices or [], key=lambda item: str(item.get("date") or ""), reverse=True):
         deal = price.get("deal") or {}
-        if deal.get("__typename") != "TokenOffer" or deal.get("type") != "SINGLE_BUY_OFFER":
+        if deal.get("__typename") != "TokenOffer" or deal.get("type") not in PUBLIC_OFFER_TYPES:
             continue
         when = _parse_date(price.get("date"))
         if when is None or when < since:
@@ -162,13 +166,13 @@ def recent_public_offer_price(
 def value_card(card: dict, floors: dict, recent: float | None, recent_values: list[float] | None = None) -> dict:
     """Valor prudente de una carta: el menor de sus referencias disponibles."""
     rarity = str(card.get("rarity") or "")
-    in_season, season = _season_key(card)
+    in_season = _market_key(card)
     references = {}
-    floor = floors.get((rarity, in_season, season))
+    floor = floors.get((rarity, in_season))
     if floor is not None and floor != float("inf"):
         references["floor"] = round(floor, 2)
     lower = LOWER_RARITY.get(rarity)
-    lower_floor = floors.get((lower, in_season, season)) if lower else None
+    lower_floor = floors.get((lower, in_season)) if lower else None
     if lower_floor is not None and lower_floor != float("inf"):
         references["lower_multiple"] = round(lower_floor * LOWER_RARITY_MULTIPLE, 2)
     if recent is not None:
@@ -228,12 +232,11 @@ def collect_card_values(
             recent_cache: dict[tuple, tuple] = {}
             for card in player_cards:
                 rarity = str(card.get("rarity"))
-                in_season, season = _season_key(card)
-                cache_key = (rarity, in_season, season)
+                in_season = _market_key(card)
+                cache_key = (rarity, in_season)
                 if cache_key not in recent_cache:
                     prices = _with_retries(
                         get_recent_prices, slug, rarity,
-                        season=None if in_season else card.get("season_year"),
                         headers=headers, first=20,
                         season_eligibility="IN_SEASON" if in_season else "CLASSIC",
                     )

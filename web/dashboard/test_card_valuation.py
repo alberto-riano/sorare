@@ -70,6 +70,29 @@ class CardLedgerTests(TestCase):
         self.assertEqual(value_card(card("x", "limited"), floors, None)["value"], 1.0)
         self.assertIsNone(value_card(card("y", "limited", False), floors, None)["value"])
 
+    def test_classic_pools_every_classic_season_and_counts_instant_buys(self):
+        # Camavinga Rare Classic: la temporada 2021 no tiene ventas recientes,
+        # pero las Classic de otras temporadas sí (como muestra Sorare).
+        offers = [
+            {"senderSide": {"anyCards": [{"assetId": "l", "rarityTyped": "limited", "inSeasonEligible": False, "seasonYear": 2021}]}, "receiverSide": {"amounts": {"eurCents": 1560}}},
+            {"senderSide": {"anyCards": [{"assetId": "r", "rarityTyped": "rare", "inSeasonEligible": False, "seasonYear": 2023}]}, "receiverSide": {"amounts": {"eurCents": 7000}}},
+        ]
+        floors = market_floors(offers, set(), eur)
+        prices = [
+            {"date": "2026-12-14T10:00:00Z", "amounts": {"eurCents": 747}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_BUY_OFFER"}},
+            {"date": "2026-12-12T10:00:00Z", "amounts": {"eurCents": 100}, "deal": {"__typename": "TokenOffer", "type": "DIRECT_OFFER"}},
+            {"date": "2026-12-11T10:00:00Z", "amounts": {"eurCents": 603}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_SALE_OFFER"}},
+            {"date": "2026-12-11T09:00:00Z", "amounts": {"eurCents": 606}, "deal": {"__typename": "TokenOffer", "type": "SINGLE_SALE_OFFER"}},
+        ]
+        recent, values = recent_public_offer_price(prices, eur, now=datetime(2026, 12, 21, tzinfo=timezone.utc))
+        classic = dict(card("cama", "rare", False), season_year=2021)
+
+        result = value_card(classic, floors, recent, values)
+
+        self.assertEqual(values, [7.47, 6.03, 6.06])
+        self.assertEqual(result["references"], {"floor": 70.0, "lower_multiple": 70.2, "public_offers": 6.03})
+        self.assertEqual((result["value"], result["basis"]), (6.03, "public_offers"))
+
 
 class CardValuationViewTests(TestCase):
     def setUp(self):
