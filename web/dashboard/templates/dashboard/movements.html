@@ -18,7 +18,7 @@
       <h1><i class="fas fa-wand-magic-sparkles"></i> Crafting de {{ manager_nickname }}</h1>
       <p>Cartas abiertas con esencia y su recorrido posterior.</p>
       {% else %}
-      <h1><i class="fas fa-chart-pie"></i> {% if public_manager %}Movimientos de {{ manager_nickname }}{% else %}Mis movimientos{% endif %}</h1>
+      <h1><i class="fas fa-chart-pie"></i> {% if public_manager or shared_view %}Movimientos de {{ manager_nickname }}{% else %}Mis movimientos{% endif %}</h1>
       <p>Compras, ventas e intercambios desde el 12/08/2026.</p>
       {% endif %}
       </div>
@@ -31,18 +31,32 @@
         <div class="movement-sync">
           {% if snapshot %}<span>Actualizado {{ snapshot.refreshed_at|date:'d/m/Y H:i' }} · {{ all_count }} movimientos</span>
           {% else %}<span>Preparando historial…</span>{% endif %}
-          <button class="btn btn-accent" id="syncMovements" type="button" {% if active_sync %}disabled{% endif %}><i class="fas fa-arrows-rotate {% if active_sync %}fa-spin{% endif %}"></i> <span>{% if active_sync %}Actualizando…{% else %}Actualizar{% endif %}</span></button>
-          <small id="movementSyncText">{% if active_sync %}{{ active_sync.progress_label|default:'En cola…' }}{% endif %}</small>
+          {% if not shared_view %}<button class="btn btn-accent" id="syncMovements" type="button" {% if active_sync %}disabled{% endif %}><i class="fas fa-arrows-rotate {% if active_sync %}fa-spin{% endif %}"></i> <span>{% if active_sync %}Actualizando…{% else %}Actualizar{% endif %}</span></button>
+          <small id="movementSyncText">{% if active_sync %}{{ active_sync.progress_label|default:'En cola…' }}{% endif %}</small>{% endif %}
         </div>
       </div>
     </div>
     <nav class="movement-tabs" aria-label="Sección del historial">
-    {% if not public_manager %}<a href="{% url 'movement_analytics' %}"><i class="fas fa-chart-line"></i> Análisis</a>{% endif %}
+    {% if not public_manager and not shared_view %}<a href="{% url 'movement_analytics' %}"><i class="fas fa-chart-line"></i> Análisis</a>{% endif %}
     <a href="?{{ tab_query_trading }}" class="{% if selected_category == 'trading' %}is-active{% endif %}"><i class="fas fa-arrow-right-arrow-left"></i> Compraventas <b>{{ trading_count }}</b></a>
     <a href="?{{ tab_query_crafting }}" class="{% if selected_category == 'crafting' %}is-active{% endif %}"><i class="fas fa-wand-magic-sparkles"></i> Crafting <b>{{ crafting_count }}</b></a>
     <a href="?{{ tab_query_reward }}" class="{% if selected_category == 'reward' %}is-active{% endif %}"><i class="fas fa-gift"></i> Recompensas <b>{{ reward_count }}</b></a>
     <a href="?{{ tab_query_all }}" class="{% if selected_category == 'all' %}is-active{% endif %}"><i class="fas fa-list"></i> Todos <b>{{ all_count }}</b></a>
     </nav>
+    {% if shared_view %}<p class="share-banner"><i class="fas fa-eye"></i> Vista compartida de solo lectura.</p>{% else %}
+    <details class="share-box"{% if share_link %} open{% endif %}>
+      <summary><i class="fas fa-share-nodes"></i> Compartir en solo lectura</summary>
+      {% if share_link %}
+      <div class="share-box-body">
+        <input type="text" readonly value="{{ share_url }}" id="shareUrl" onclick="this.select()">
+        <button class="btn btn-secondary" type="button" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('shareUrl').value); this.textContent='Copiado';">Copiar</button>
+        <form method="post" action="{% url 'revoke_movement_share' %}">{% csrf_token %}<button class="btn btn-secondary" type="submit">Anular enlace</button></form>
+      </div>
+      <small>Quien tenga el enlace ve tus movimientos y los de blasco93, sin iniciar sesión y sin poder actualizar ni calcular. Al anularlo deja de funcionar.</small>
+      {% else %}
+      <form method="post" action="{% url 'create_movement_share' %}" class="share-box-body">{% csrf_token %}<button class="btn btn-accent" type="submit"><i class="fas fa-link"></i> Crear enlace para compartir</button></form>
+      {% endif %}
+    </details>{% endif %}
     {% if public_manager %}<small class="public-movement-note"><i class="fas fa-circle-info"></i> Importes públicos en EUR; Sorare no publica créditos ni el monedero utilizado.</small>{% endif %}
   </section>
 
@@ -50,7 +64,7 @@
   <section class="panel history-coverage-warning reveal">
     <i class="fas fa-clock-rotate-left"></i>
     <div><strong>Falta reconstruir el tramo anterior</strong><p>El historial guardado empieza el {{ history_start_date|date:'d/m/Y' }}. Para incluir movimientos desde el {{ requested_start_date|date:'d/m/Y' }} hay que consultar páginas anteriores de Sorare.</p><small id="historyRebuildStatus"></small></div>
-    <button class="btn btn-accent" id="expandMovementHistory" type="button"><i class="fas fa-arrows-rotate"></i> Recalcular desde {{ requested_start_date|date:'d/m' }}</button>
+    {% if not shared_view %}<button class="btn btn-accent" id="expandMovementHistory" type="button"><i class="fas fa-arrows-rotate"></i> Recalcular desde {{ requested_start_date|date:'d/m' }}</button>{% endif %}
   </section>
   {% endif %}
 
@@ -121,7 +135,7 @@
         <small>{% for row in card_summary.gained_counts %}+{{ row.count }} {{ row.label }}: {{ row.in_season }} In-Season · {{ row.classic }} Classic{% if not forloop.last %} — {% endif %}{% endfor %}{% if card_summary.lost_counts %} | {% for row in card_summary.lost_counts %}−{{ row.count }} {{ row.label }}: {{ row.in_season }} In-Season · {{ row.classic }} Classic{% if not forloop.last %} — {% endif %}{% endfor %}{% endif %}</small>
       </div>
       <div class="card-ledger-actions">
-        <button class="btn btn-accent" id="valueCards" type="button" {% if active_valuation %}disabled{% endif %}><i class="fas fa-calculator {% if active_valuation %}fa-spin{% endif %}"></i> <span>{% if active_valuation %}Calculando…{% else %}Calcular valor{% endif %}</span></button>
+        {% if not shared_view %}<button class="btn btn-accent" id="valueCards" type="button" {% if active_valuation %}disabled{% endif %}><i class="fas fa-calculator {% if active_valuation %}fa-spin{% endif %}"></i> <span>{% if active_valuation %}Calculando…{% else %}Calcular valor{% endif %}</span></button>{% endif %}
         <small id="valueCardsText">{% if active_valuation %}{{ active_valuation.progress_label|default:'En cola…' }}{% elif valuation_job %}Calculado el {{ valuation_job.finished_at|date:'d/m/Y H:i' }}{% else %}Sin calcular: tarda unos minutos{% endif %}</small>
       </div>
     </div>
@@ -245,36 +259,36 @@
 
 <script>
 (function () {
+  var sortSelect = document.getElementById('cardLedgerSort');
+  if (!sortSelect) return;
+  var rarityOrder = {limited: 0, rare: 1, super_rare: 2, unique: 3};
+  function num(row) { var v = row.dataset.value; return v === '' ? null : parseFloat(v); }
+  function byName(a, b) { return a.dataset.name.localeCompare(b.dataset.name, 'es'); }
+  function compare(mode) {
+    return function (a, b) {
+      if (mode === 'name') return byName(a, b);
+      if (mode === 'rarity') return (rarityOrder[a.dataset.rarity] - rarityOrder[b.dataset.rarity]) || byName(a, b);
+      var va = num(a), vb = num(b);
+      if (va === null && vb === null) return byName(a, b);
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return (mode === 'value-asc' ? va - vb : vb - va) || byName(a, b);
+    };
+  }
+  function apply() {
+    document.querySelectorAll('#cardLedger .card-ledger-list').forEach(function (list) {
+      var rows = Array.prototype.slice.call(list.querySelectorAll('.card-ledger-row'));
+      rows.sort(compare(sortSelect.value)).forEach(function (row) { list.appendChild(row); });
+    });
+  }
+  sortSelect.addEventListener('change', apply);
+  apply();
+})();
+(function () {
   var valueButton = document.getElementById('valueCards');
   if (!valueButton) return;
   var valueText = document.getElementById('valueCardsText');
   var valueCsrf = '{{ csrf_token }}';
-  (function () {
-    var sortSelect = document.getElementById('cardLedgerSort');
-    if (!sortSelect) return;
-    var rarityOrder = {limited: 0, rare: 1, super_rare: 2, unique: 3};
-    function num(row) { var v = row.dataset.value; return v === '' ? null : parseFloat(v); }
-    function byName(a, b) { return a.dataset.name.localeCompare(b.dataset.name, 'es'); }
-    function compare(mode) {
-      return function (a, b) {
-        if (mode === 'name') return byName(a, b);
-        if (mode === 'rarity') return (rarityOrder[a.dataset.rarity] - rarityOrder[b.dataset.rarity]) || byName(a, b);
-        var va = num(a), vb = num(b);
-        if (va === null && vb === null) return byName(a, b);
-        if (va === null) return 1;
-        if (vb === null) return -1;
-        return (mode === 'value-asc' ? va - vb : vb - va) || byName(a, b);
-      };
-    }
-    function apply() {
-      document.querySelectorAll('#cardLedger .card-ledger-list').forEach(function (list) {
-        var rows = Array.prototype.slice.call(list.querySelectorAll('.card-ledger-row'));
-        rows.sort(compare(sortSelect.value)).forEach(function (row) { list.appendChild(row); });
-      });
-    }
-    sortSelect.addEventListener('change', apply);
-    apply();
-  })();
   var valueManager = '{% if selected_manager != "me" %}{{ selected_manager }}{% endif %}';
   var valueJob = {% if active_valuation %}{{ active_valuation.id }}{% else %}null{% endif %};
   function pollValue() {
@@ -308,6 +322,11 @@
 })();
 (function () {
   var button = document.getElementById('syncMovements');
+  var form = document.getElementById('movementFilters');
+  if (form) {
+    form.querySelectorAll('select,input[type="date"],input[type="checkbox"]').forEach(function (control) { control.addEventListener('change', function () { form.submit(); }); });
+  }
+  if (!button) return;
   var expandButton = document.getElementById('expandMovementHistory');
   var rebuildStatus = document.getElementById('historyRebuildStatus');
   var text = document.getElementById('movementSyncText');
@@ -350,10 +369,6 @@
     startSync('');
   });
   if (expandButton) expandButton.addEventListener('click', function () { startSync('{{ requested_start_date|date:"Y-m-d" }}'); });
-  var form = document.getElementById('movementFilters');
-  if (form) {
-    form.querySelectorAll('select,input[type="date"],input[type="checkbox"]').forEach(function (control) { control.addEventListener('change', function () { form.submit(); }); });
-  }
 })();
 </script>
 {% endblock %}

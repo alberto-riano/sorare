@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import sys
 import uuid
 from collections import defaultdict
@@ -11,7 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from django.views.decorators.csrf import csrf_exempt
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 
 from django.contrib import messages
 from django.core.cache import cache
@@ -31,6 +32,7 @@ from web_services.movement_history import build_crafting_history, build_trade_cy
 from web_services.sales_inventory import collection_display_name
 from .forms import BatchBidForm, BatchDelistForm, BatchSaleForm, BidScheduleForm, InlineBidForm, TelegramSettingsForm
 from .models import (
+    MovementShareLink,
     AuctionFilterPreset, AuctionRefreshJob, BidBatchItem, BidBatchJob, FavoritePlayer,
     DelistBatchItem, DelistBatchJob,
     InstantPurchaseRefreshJob, InstantPurchaseSnapshot, MovementSnapshot, MovementSyncJob,
@@ -763,7 +765,7 @@ def card_valuation_status(request):
     return JsonResponse({"job": _card_valuation_payload(job)})
 
 
-def movements(request):
+def movements(request, shared=False):
     category = request.GET.get("category", "all")
     if category not in {"laliga_inseason", "trading", "crafting", "reward", "other", "all"}:
         category = "all"
@@ -782,7 +784,7 @@ def movements(request):
             manager_slug=selected_manager,
             status__in=(PublicRewardSyncJob.Status.QUEUED, PublicRewardSyncJob.Status.RUNNING),
         ).order_by("-created_at").first()
-        if not snapshot and not active_sync:
+        if not snapshot and not active_sync and not shared:
             active_sync = PublicRewardSyncJob.objects.create(
                 user=request.user,
                 manager_slug=selected_manager,
@@ -797,7 +799,7 @@ def movements(request):
             user=request.user,
             status__in=(MovementSyncJob.Status.QUEUED, MovementSyncJob.Status.RUNNING),
         ).order_by("-created_at").first()
-        if not snapshot and not active_sync:
+        if not snapshot and not active_sync and not shared:
             active_sync = MovementSyncJob.objects.create(
                 user=request.user,
                 requested_start_date=requested_start_date,
@@ -1234,7 +1236,11 @@ def movements(request):
             tab_query.pop("mode", None)
         tab_queries[target_category] = tab_query.urlencode()
 
+    share_link = None if shared else MovementShareLink.objects.filter(user=request.user, revoked_at__isnull=True).first()
     return render(request, "dashboard/movements.html", {
+        "shared_view": shared,
+        "share_link": share_link,
+        "share_url": request.build_absolute_uri(reverse("shared_movements", args=[share_link.token])) if share_link else "",
         "snapshot": snapshot,
         "active_sync": active_sync,
         "page_obj": page_obj,
@@ -2821,3 +2827,29 @@ def refresh_token(request):
             "status": token_service.token_status(),
         },
     )
+
+
+@require_GET
+def shared_movements(request, token):
+    """Movimientos en solo lectura para quien tenga el enlace."""
+    link = MovementShareLink.objects.filter(token=token, revoked_at__isnull=True).select_related("user").first()
+    if not link:
+        raise Http404("Enlace no válido")
+    request.user = link.user
+    response = movements(request, shared=True)
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    response["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@require_POST
+def create_movement_share(request):
+    if not MovementShareLink.objects.filter(user=request.user, revoked_at__isnull=True).exists():
+        MovementShareLink.objects.create(user=request.user, token=secrets.token_urlsafe(24))
+    return redirect("movements")
+
+
+@require_POST
+def revoke_movement_share(request):
+    MovementShareLink.objects.filter(user=request.user, revoked_at__isnull=True).update(revoked_at=timezone.now())
+    return redirect("movements")

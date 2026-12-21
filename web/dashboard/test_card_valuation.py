@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from dashboard.management.commands.process_sales_queue import process_next_card_valuation
-from dashboard.models import CardValuationJob, MovementSnapshot, PublicRewardSnapshot
+from dashboard.models import CardValuationJob, MovementShareLink, MovementSnapshot, MovementSyncJob, PublicRewardSnapshot, PublicRewardSyncJob
 from web_services.card_valuation import (
     card_ledger, ledger_counts, market_floors, recent_public_offer_price, value_card,
 )
@@ -183,3 +183,49 @@ class CardValuationViewTests(TestCase):
         self.assertContains(page, "En otro manager el balance es aproximado")
         own = self.client.get(reverse("movements"), {"category": "all"})
         self.assertIsNone(own.context["card_summary"]["result"])
+
+
+class MovementShareLinkTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="burguis", password="test")
+        MovementSnapshot.objects.create(
+            user=self.user, source_version=23, refreshed_at=datetime.now(tz=ZoneInfo("Europe/Madrid")),
+            movements=[{"id": "buy", "occurred_at": "2026-09-01T10:00:00Z", "direction": "purchase", "cash_direction": "purchase",
+                        "category": "other", "cards": [card("bought", player="Pedri")], "gross_eur": 8.0, "net_eur": 8.0}],
+        )
+
+    def test_owner_creates_and_revokes_a_read_only_link(self):
+        self.client.force_login(self.user)
+        self.client.post(reverse("create_movement_share"))
+        link = MovementShareLink.objects.get(user=self.user)
+        page = self.client.get(reverse("movements"))
+        self.assertContains(page, f"/compartido/{link.token}/")
+
+        self.client.logout()
+        shared = self.client.get(reverse("shared_movements", args=[link.token]), {"category": "all"})
+        self.assertEqual(shared.status_code, 200)
+        self.assertContains(shared, "Vista compartida de solo lectura")
+        self.assertContains(shared, "Pedri")
+        self.assertNotContains(shared, 'id="syncMovements"')
+        self.assertNotContains(shared, 'id="valueCards"')
+        self.assertNotContains(shared, reverse("telegram_alerts"))
+        self.assertNotContains(shared, "Compartir en solo lectura")
+        self.assertEqual(shared["X-Robots-Tag"], "noindex, nofollow")
+        self.assertEqual(self.client.post(reverse("shared_movements", args=[link.token])).status_code, 405)
+        self.assertEqual(self.client.get(reverse("movements")).status_code, 302)
+        self.assertEqual(self.client.post(reverse("enqueue_movements_sync")).status_code, 302)
+
+        self.client.force_login(self.user)
+        self.client.post(reverse("revoke_movement_share"))
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("shared_movements", args=[link.token])).status_code, 404)
+
+    def test_shared_view_never_queues_a_sync(self):
+        MovementSnapshot.objects.all().delete()
+        link = MovementShareLink.objects.create(user=self.user, token="abc")
+        response = self.client.get(reverse("shared_movements", args=["abc"]), {"manager": "blasco93"})
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(MovementSyncJob.objects.exists())
+        self.assertFalse(PublicRewardSyncJob.objects.exists())
+        self.assertEqual(self.client.get(reverse("shared_movements", args=["nope"])).status_code, 404)
+        self.assertTrue(link.pk)

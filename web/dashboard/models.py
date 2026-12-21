@@ -478,3 +478,12 @@ class DelistBatchItem(models.Model):
     class Meta:
         ordering = ("position",)
         constraints = [models.UniqueConstraint(fields=("job", "position"), name="unique_delist_job_position")]
+
+
+class MovementShareLink(models.Model):
+    """Enlace secreto de solo lectura a Movimientos."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="movement_share_links")
+    token = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)

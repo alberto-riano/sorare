@@ -16,11 +16,11 @@
   <div class="bg-orb orb-a"></div>
   <div class="bg-orb orb-b"></div>
   <header class="site-header">
-    <a class="brand" href="{% url 'index' %}">
+    <a class="brand" href="{% if shared_view %}#{% else %}{% url 'index' %}{% endif %}">
       <i class="fas fa-futbol"></i>
       Sorare Command Center
     </a>
-    <nav>
+    {% if not shared_view %}<nav>
       <a href="{% url 'telegram_alerts' %}">
         <i class="fas fa-bell"></i>
         <span>Alertas</span>
@@ -73,10 +73,11 @@
         {% endif %}
       </div>
     </details>
+    {% endif %}
   </header>
 
   <main class="page">
-    {% if token_alert %}
+    {% if token_alert and not shared_view %}
       <section class="flash-list">
         <article class="flash flash-{{ token_alert.level }} token-alert-banner"><i class="fas fa-key"></i> {{ token_alert.text }} <a href="{% url 'refresh_token' %}">Renovar token</a></article>
       </section>
@@ -92,7 +93,7 @@
     {% block content %}{% endblock %}
   </main>
 
-  <aside class="global-sales-progress" id="globalSalesProgress" hidden aria-live="polite">
+  {% if not shared_view %}<aside class="global-sales-progress" id="globalSalesProgress" hidden aria-live="polite">
     <i class="fas fa-arrows-rotate fa-spin"></i>
     <div>
       <strong id="globalSalesProgressTitle">Actualizando cartas</strong>
@@ -154,6 +155,6 @@
     }
     checkProgress();
   })();
-  </script>
+  </script>{% endif %}
 </body>
 </html>
