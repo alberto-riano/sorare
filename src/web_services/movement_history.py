@@ -132,7 +132,7 @@ query MovementPaymentAccounts(
       sortType: DESC
     ) {
       nodes {
-        id provisional aasmState amounts { eurCents wei referenceCurrency }
+        id date provisional aasmState amounts { eurCents wei referenceCurrency }
         account {
           accountable {
             __typename
@@ -141,7 +141,7 @@ query MovementPaymentAccounts(
         }
         tokenOperation {
           __typename
-          ... on TokenBid { id }
+          ... on TokenBid { id auction { id } }
           ... on TokenOffer { id }
           ... on TokenPrimaryOffer { id }
         }
@@ -177,6 +177,11 @@ query RewardEntries($first: Int!, $after: String, $startDate: ISO8601DateTime) {
                 quantity rarity
               }
             }
+            coinAmount
+            conversionCredit { percentageDiscount maxDiscount { eurCents } }
+            probabilisticBundle { id config { name } }
+            rewardShopItems { quantity shopItem { name } }
+            deliverableItems { quantity }
             so5Fixture { gameWeek shortDisplayName }
             so5Leaderboard { displayName(short: true, withSeasonality: false) }
             so5Ranking { ranking }
@@ -192,13 +197,81 @@ query RewardEntries($first: Int!, $after: String, $startDate: ISO8601DateTime) {
 }
 """
 
+# Créditos de conversión (descuentos en compras), con la compra en la que se usaron.
+CONVERSION_CREDITS_QUERY = """
+query AuditConversionCredits($first: Int!, $after: String) {
+  currentUser {
+    sportConversionCredits(first: $first, after: $after, sport: FOOTBALL, includeUsing: true) {
+      nodes {
+        id status endDate percentageDiscount singleUse
+        maxDiscount { eurCents }
+        totalDiscount { eurCents wei referenceCurrency }
+        purchase { __typename ... on TokenAuction { id } ... on TokenPrimaryOffer { id } }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
+# Historial de esencia de Sorare: es la fuente exacta de toda la esencia que entra
+# (premios, misiones, ruleta, compras…) y de la que se gasta fuera de los crafteos.
+ESSENCE_HISTORY_QUERY = """
+query MovementEssenceHistory($rarity: Rarity!, $filterBy: CardShardsHistoryTransactionFilter, $first: Int!, $after: String) {
+  currentUser {
+    cardShardsHistoryTransactions(
+      rarity: $rarity, sport: FOOTBALL, filterBy: $filterBy, first: $first, after: $after, orderBy: DESC
+    ) {
+      nodes { __typename id date label description totalQuantity }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+ESSENCE_RARITIES = ("limited", "rare", "super_rare", "unique")
+ESSENCE_SOURCE_LABELS = {
+    "TaskSource": "Misión",
+    "ProbabilisticBundleSource": "Ruleta y cajas",
+    "PrimaryOfferSource": "Esencia por compra",
+    "EnglishAuctionSource": "Esencia por subasta",
+    "BidSource": "Esencia por puja",
+    "PackSource": "Esencia de pack",
+    "CardPullSource": "Devolución de crafteo",
+    "InGameCurrencySource": "Canje",
+    "PrintablePlayerSource": "Esencia",
+    "UnknownSource": "Esencia",
+}
+ESSENCE_SPENT_LABELS = {
+    "InGameCurrencySource": "Pistas de crafteo",
+    "So5LeaderboardEntryItemSource": "Entrada a torneo",
+    "RejectedCraftSource": "Crafteo rechazado",
+}
+PRO_ESSENCE_MATCH_WINDOW = timedelta(days=14)
+PRO_ESSENCE_FALLBACK_WINDOW = timedelta(hours=24)
+
+# Cartas que entraron como recompensa fuera de las jornadas (p. ej. promociones).
+OWNED_SINCE_CARDS_QUERY = """
+query MovementOwnedSinceCards($first: Int!, $after: String, $ownedSinceAfter: ISO8601DateTime) {
+  currentUser {
+    cards(first: $first, after: $after, sport: FOOTBALL, ownedSinceAfter: $ownedSinceAfter) {
+      nodes { assetId ownershipHistory { from transferType user { slug } } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
+
+# Además de las jornadas clásicas hay torneos diarios, aleatorios y de ligas de
+# creadores: sus premios en cartas o esencia no pasan por los apuntes de la cuenta.
+GAMEWEEK_EVENT_TYPES = ("CLASSIC", "DAILY", "RANDOMIZED", "MEDIA_LEAGUE")
+
 GAMEWEEK_REWARDS_QUERY = """
-query GameweekRewards($last: Int!, $before: String) {
+query GameweekRewards($last: Int!, $before: String, $eventType: So5FixtureEvent!) {
   so5 {
     allSo5Fixtures(
       last: $last
       before: $before
-      eventType: CLASSIC
+      eventType: $eventType
       sport: FOOTBALL
       future: false
     ) {
@@ -221,6 +294,11 @@ query GameweekRewards($last: Int!, $before: String) {
                 quantity rarity
               }
             }
+            coinAmount
+            conversionCredit { percentageDiscount maxDiscount { eurCents } }
+            probabilisticBundle { id config { name } }
+            rewardShopItems { quantity shopItem { name } }
+            deliverableItems { quantity }
             so5Fixture { gameWeek shortDisplayName rewardsDeliveryDate }
             so5Leaderboard { displayName(short: true, withSeasonality: false) }
             so5Ranking { ranking }
@@ -514,6 +592,36 @@ def _in_game_items_from_operation(operation: dict) -> list[dict]:
         amount = int(config.get("amount") or reward.get("coinAmount") or 0)
         if amount:
             items.append(_in_game_item(str(config.get("currency") or ""), amount))
+    # Contenidos del premio que no son dinero, esencia ni cartas y que antes se perdían.
+    credit = operation.get("conversionCredit") or {}
+    if credit:
+        percentage = float(credit.get("percentageDiscount") or 0)
+        percentage = percentage * 100 if percentage <= 1 else percentage
+        max_eur = abs(int(((credit.get("maxDiscount") or {}).get("eurCents")) or 0)) / 100
+        label = f"Crédito de conversión {percentage:g}%"
+        if max_eur:
+            label += f" (hasta {max_eur:.2f} €)".replace(".", ",")
+        items.append({"currency": "CONVERSION_CREDIT", "amount": 1, "rarity": "", "label": label})
+    bundle = operation.get("probabilisticBundle") or {}
+    if bundle:
+        name = str((bundle.get("config") or {}).get("name") or "").strip()
+        items.append({"currency": "BUNDLE", "amount": 1, "rarity": "", "label": f"Caja {name}".strip()})
+    for shop_item in operation.get("rewardShopItems") or []:
+        quantity = int(shop_item.get("quantity") or 1)
+        name = str((shop_item.get("shopItem") or {}).get("name") or "objeto de tienda")
+        items.append({
+            "currency": "SHOP_ITEM", "amount": quantity, "rarity": "",
+            "label": f"{quantity} × {name}" if quantity != 1 else name,
+        })
+    deliverables = sum(int(item.get("quantity") or 1) for item in operation.get("deliverableItems") or [])
+    if deliverables:
+        items.append({
+            "currency": "DELIVERABLE", "amount": deliverables, "rarity": "",
+            "label": f"{deliverables} objeto{'s' if deliverables != 1 else ''} físico{'s' if deliverables != 1 else ''}",
+        })
+    coins = int(operation.get("coinAmount") or 0)
+    if coins and not any(item["currency"].endswith("COIN") for item in items):
+        items.append({"currency": "COIN", "amount": coins, "rarity": "", "label": f"{coins} monedas"})
     return items
 
 
@@ -1959,6 +2067,285 @@ def collect_public_reward_history(
     }
 
 
+def _collect_essence_history(cutoff: datetime, headers: dict | None) -> tuple[list[dict], list[dict]]:
+    """Entradas y salidas de esencia desde ``cutoff`` según el historial de Sorare."""
+    credits: list[dict] = []
+    debits: list[dict] = []
+    for rarity in ESSENCE_RARITIES:
+        for direction, target in (("CREDIT", credits), ("DEBIT", debits)):
+            cursor = None
+            while True:
+                data = graphql_request(ESSENCE_HISTORY_QUERY, {
+                    "rarity": rarity, "filterBy": direction, "first": 100, "after": cursor,
+                }, headers=headers)
+                connection = ((data.get("currentUser") or {}).get("cardShardsHistoryTransactions") or {})
+                reached_start = False
+                for node in connection.get("nodes") or []:
+                    when = _movement_timestamp({"occurred_at": node.get("date")})
+                    if when < cutoff:
+                        reached_start = True
+                        continue
+                    target.append({
+                        "id": str(node.get("id") or ""),
+                        "source": str(node.get("__typename") or ""),
+                        "date": node.get("date"),
+                        "label": str(node.get("label") or "").strip(),
+                        "description": str(node.get("description") or "").strip(),
+                        "quantity": abs(int(node.get("totalQuantity") or 0)),
+                        "rarity": rarity,
+                    })
+                page_info = connection.get("pageInfo") or {}
+                if reached_start or not page_info.get("hasNextPage"):
+                    break
+                cursor = page_info.get("endCursor")
+    return credits, debits
+
+
+def _reconcile_pro_essence(pro_rewards: list[dict], credits: list[dict]) -> set[str]:
+    """Corrige la esencia de los niveles Pro con lo que Sorare abonó de verdad.
+
+    El tablero y la notificación dan la configuración del nivel, pero Sorare puede
+    abonarla en otra rareza y cantidad (p. ej. 950 limited → 237 rare). El abono es
+    una misión («Step N») poco después de superar el nivel.
+    """
+    used: set[str] = set()
+    tasks = sorted(
+        (credit for credit in credits if credit["source"] == "TaskSource"),
+        key=lambda credit: credit["date"] or "",
+    )
+    for reward in sorted(pro_rewards, key=lambda item: item["completed_at"]):
+        essence = [item for item in reward.get("essence") or [] if item.get("rarity") in ESSENCE_RARITIES]
+        if not essence:
+            continue
+        completed = _movement_timestamp({"occurred_at": reward["completed_at"]})
+
+        def in_window(credit, window):
+            when = _movement_timestamp({"occurred_at": credit["date"]})
+            return credit["id"] not in used and completed - timedelta(minutes=5) <= when <= completed + window
+
+        def distance(credit):
+            return abs(_movement_timestamp({"occurred_at": credit["date"]}) - completed)
+
+        exact = [
+            credit for credit in tasks
+            if in_window(credit, PRO_ESSENCE_MATCH_WINDOW)
+            and any(credit["rarity"] == item["rarity"] and credit["quantity"] == int(item.get("quantity") or 0) for item in essence)
+        ]
+        step = [
+            credit for credit in tasks
+            if in_window(credit, PRO_ESSENCE_FALLBACK_WINDOW) and credit["label"].casefold().startswith("step")
+        ]
+        match = min(exact or step, key=distance, default=None)
+        if match is None:
+            continue
+        used.add(match["id"])
+        reward["essence"] = [
+            item for item in reward["essence"] if item.get("rarity") not in ESSENCE_RARITIES
+        ] + [{"__typename": "CardShardsReward", "quantity": match["quantity"], "rarity": match["rarity"]}]
+    return used
+
+
+def _essence_movements(credits: list[dict], debits: list[dict], used: set[str]) -> list[dict]:
+    """Esencia que no llega por premios de jornada ni niveles Pro, y la gastada fuera de crafteos."""
+    movements = []
+    for credit in credits:
+        if credit["source"] == "So5RewardSource" or credit["id"] in used or not credit["quantity"]:
+            continue
+        kind = ESSENCE_SOURCE_LABELS.get(credit["source"], "Esencia")
+        if credit["source"] == "TaskSource" and "daily" in credit["description"].casefold():
+            kind = "Misión diaria"
+        detail = " · ".join(part for part in (credit["label"],) if part)
+        movements.append({
+            "id": f"essence:{credit['id']}",
+            "occurred_at": credit["date"],
+            "direction": "reward",
+            "cash_direction": "reward",
+            "market": f"{kind} · {detail}" if detail else kind,
+            "category": "reward",
+            "cards": [], "sent_cards": [], "received_cards": [],
+            "gross_eur": 0.0, "net_eur": 0.0, "fee_eur": 0.0, "credits_eur": 0.0,
+            "currency": "", "eth": 0.0,
+            "essence": [{"quantity": credit["quantity"], "rarity": credit["rarity"]}],
+            "essence_quantity": credit["quantity"],
+            "essence_description": credit["rarity"].replace("_", " ").title(),
+            "reward_type": "essence",
+            "reward_rarity": credit["rarity"],
+            "reward_items": [], "reward_item_label": "",
+            "entry_types": [],
+            "competition_rarities": [],
+            "essence_source": credit["source"],
+        })
+    for debit in debits:
+        # Los crafteos completados ya salen en Crafting con su carta.
+        if debit["source"] == "CardSource" or not debit["quantity"]:
+            continue
+        kind = ESSENCE_SPENT_LABELS.get(debit["source"], "Esencia gastada")
+        movements.append({
+            "id": f"essence-out:{debit['id']}",
+            "occurred_at": debit["date"],
+            "direction": "essence_spent",
+            "cash_direction": "other",
+            "market": f"{kind} · {debit['label']}" if debit["label"] else kind,
+            "category": "essence_spent",
+            "cards": [], "sent_cards": [], "received_cards": [],
+            "gross_eur": 0.0, "net_eur": 0.0, "fee_eur": 0.0, "credits_eur": 0.0,
+            "currency": "", "eth": 0.0,
+            "essence_spent": debit["quantity"],
+            "essence_spent_rarity": debit["rarity"],
+            "essence_source": debit["source"],
+        })
+    return movements
+
+
+def _drop_monetary_rewards_of_gameweek_prizes(reward_entries: list[dict]) -> None:
+    """Un premio de jornada en dinero también llega como MonetaryReward con su rewardId.
+
+    Si ese rewardId es el de un So5Reward ya recogido, es el mismo premio: se quita
+    antes de emparejar abonos con niveles Pro/Hot Streaks, para que no se etiquete
+    como otro nivel ni se cuente dos veces.
+    """
+    so5_ids = {
+        str((entry.get("tokenOperation") or {}).get("id") or "").split(":")[-1]
+        for entry in reward_entries
+        if (entry.get("tokenOperation") or {}).get("__typename") == "So5Reward"
+    }
+    so5_ids.discard("")
+    reward_entries[:] = [
+        entry for entry in reward_entries
+        if not (
+            (entry.get("tokenOperation") or {}).get("__typename") == "TokenMonetaryReward"
+            and str((entry.get("tokenOperation") or {}).get("rewardId") or "").split(":")[-1] in so5_ids
+        )
+    ]
+
+
+def _shard_purchases(primary_payments: dict[str, list[dict]], known_ids: set[str]) -> list[dict]:
+    """Compras a Sorare sin cartas (packs de shards de la tienda): no salen en ``trades``."""
+    movements = []
+    for operation_id, entries in primary_payments.items():
+        if operation_id in known_ids:
+            continue
+        eur = round(sum(abs(int(((entry.get("amounts") or {}).get("eurCents")) or 0)) for entry in entries) / 100, 2)
+        if not eur:
+            continue
+        money = _money(entries[0].get("amounts"))
+        movements.append({
+            "id": operation_id,
+            "occurred_at": min(str(entry.get("date") or "") for entry in entries) or None,
+            "direction": "purchase",
+            "cash_direction": "purchase",
+            "market": "Compra de shards",
+            "category": "other",
+            "cards": [], "sent_cards": [], "received_cards": [],
+            "gross_eur": eur, "net_eur": eur, "fee_eur": 0.0, "credits_eur": 0.0,
+            "currency": money["currency"], "eth": money["eth"],
+            "essence": [], "essence_quantity": 0, "essence_description": "",
+            "reward_type": "", "reward_rarity": "", "reward_items": [], "reward_item_label": "",
+            "entry_types": ["PAYMENT"],
+        })
+    return movements
+
+
+def _promotion_reward_cards(
+    cutoff_iso: str, current_slug: str, known_assets: set[str], headers: dict | None,
+) -> list[tuple[str, str]]:
+    """(assetId, fecha) de cartas recibidas como recompensa que no vienen de ningún premio leído."""
+    own = str(current_slug or "").casefold()
+    found = []
+    cursor = None
+    while True:
+        data = graphql_request(OWNED_SINCE_CARDS_QUERY, {
+            "first": 100, "after": cursor, "ownedSinceAfter": cutoff_iso,
+        }, headers=headers)
+        connection = ((data.get("currentUser") or {}).get("cards") or {})
+        for card in connection.get("nodes") or []:
+            asset_id = str(card.get("assetId") or "")
+            if not asset_id or asset_id in known_assets:
+                continue
+            for owner in card.get("ownershipHistory") or []:
+                if (
+                    str(owner.get("transferType") or "") == "REWARD"
+                    and str(((owner.get("user") or {}).get("slug") or "")).casefold() == own
+                    and str(owner.get("from") or "") >= cutoff_iso
+                ):
+                    found.append((asset_id, str(owner.get("from"))))
+                    break
+        page_info = connection.get("pageInfo") or {}
+        if not page_info.get("hasNextPage"):
+            break
+        cursor = page_info.get("endCursor")
+    return found
+
+
+def _apply_paid_amounts(movements: list[dict], paid_cents_by_id: dict[str, int | None]) -> None:
+    """Subastas y compras a Sorare: el coste es lo que salió de la cuenta, no el precio.
+
+    Sorare puede cobrar menos que la puja o el precio (p. ej. con un crédito de
+    conversión). El apunte de pago es lo real; la diferencia queda en ``credits_eur``.
+    """
+    for movement in movements:
+        paid_cents = paid_cents_by_id.get(str(movement.get("id") or ""))
+        if paid_cents is None or movement.get("cash_direction") != "purchase":
+            continue
+        listed = float(movement.get("gross_eur") or 0)
+        paid = round(paid_cents / 100, 2)
+        if not paid or paid >= listed:
+            continue
+        movement["list_price_eur"] = round(listed, 2)
+        movement["credits_eur"] = round(listed - paid, 2)
+        movement["gross_eur"] = paid
+        movement["net_eur"] = paid
+
+
+def _collect_gameweek_rewards(
+    reward_entries: list[dict],
+    event_type: str,
+    cutoff: datetime,
+    headers: dict | None,
+    progress: Callable[[int, str], None] | None,
+    trade_count: int,
+) -> None:
+    """Premios propios de las jornadas de un tipo de torneo desde ``cutoff``."""
+    seen = {str(entry.get("id")) for entry in reward_entries}
+    cursor = None
+    fixture_page = 0
+    while True:
+        fixture_page += 1
+        data = graphql_request(GAMEWEEK_REWARDS_QUERY, {"last": 25, "before": cursor, "eventType": event_type}, headers=headers)
+        connection = ((data.get("so5") or {}).get("allSo5Fixtures") or {})
+        fixture_dates = []
+        for fixture in connection.get("nodes") or []:
+            fixture_date = fixture.get("rewardsDeliveryDate") or fixture.get("endDate")
+            if fixture_date:
+                fixture_dates.append(_movement_timestamp({"occurred_at": fixture_date}))
+            for reward in fixture.get("mySo5Rewards") or []:
+                reward_fixture = reward.get("so5Fixture") or {}
+                delivered_at = reward_fixture.get("rewardsDeliveryDate")
+                if delivered_at:
+                    fixture_dates.append(_movement_timestamp({"occurred_at": delivered_at}))
+                    if _movement_timestamp({"occurred_at": delivered_at}) < cutoff:
+                        continue
+                if f"gameweek:{reward.get('id')}" in seen:
+                    continue
+                seen.add(f"gameweek:{reward.get('id')}")
+                reward_entries.append({
+                    "id": f"gameweek:{reward.get('id')}",
+                    "date": reward_fixture.get("rewardsDeliveryDate"),
+                    "entryType": "REWARD",
+                    "provisional": False,
+                    "aasmState": "CONFIRMED",
+                    "amounts": reward.get("amount") or {},
+                    "tokenOperation": reward,
+                })
+        if progress:
+            progress(trade_count, f"{len(reward_entries)} premios de jornada ({event_type}) · página {fixture_page}")
+        page_info = connection.get("pageInfo") or {}
+        reached_start = bool(fixture_dates and min(fixture_dates) < cutoff)
+        if reached_start or not page_info.get("hasPreviousPage"):
+            break
+        cursor = page_info.get("startCursor")
+
+
 def collect_movement_history(
     *,
     start_date: date = date(2026, 8, 12),
@@ -1998,6 +2385,9 @@ def collect_movement_history(
     operations = [operation for trade in trades if (operation := _operation_from_trade(trade))]
 
     payment_currencies: dict[str, set[str]] = {}
+    # Lo que de verdad salió de la cuenta en cada compra (EUR + ETH en euros).
+    paid_cents: dict[str, int] = {}
+    primary_payments: dict[str, list[dict]] = {}
     # ``account.accountable`` puede ser CommonAccount y no identifica la
     # divisa. Consultar la conexión una vez por moneda sí lo hace: Sorare solo
     # devuelve en cada pasada los apuntes que realmente se pagaron con ese
@@ -2016,13 +2406,22 @@ def collect_movement_history(
             }, headers=headers)
             connection = ((data.get("currentUser") or {}).get("accountEntries") or {})
             for entry in connection.get("nodes") or []:
-                operation_id = str((entry.get("tokenOperation") or {}).get("id") or "")
+                token_operation = entry.get("tokenOperation") or {}
+                operation_id = str(token_operation.get("id") or "")
                 if (
                     operation_id
                     and not entry.get("provisional")
                     and entry.get("aasmState") == "CONFIRMED"
                 ):
-                    payment_currencies.setdefault(operation_id, set()).add(display_currency)
+                    # El Bid del apunte no siempre es el bestBid de la subasta: se
+                    # guarda también por subasta, que sí coincide siempre.
+                    auction_id = str((token_operation.get("auction") or {}).get("id") or "")
+                    cents = abs(int(((entry.get("amounts") or {}).get("eurCents")) or 0))
+                    for key in {operation_id, f"auction:{auction_id}" if auction_id else operation_id}:
+                        payment_currencies.setdefault(key, set()).add(display_currency)
+                        paid_cents[key] = paid_cents.get(key, 0) + cents
+                    if token_operation.get("__typename") == "TokenPrimaryOffer":
+                        primary_payments.setdefault(operation_id, []).append(entry)
             if progress:
                 progress(
                     len(trades),
@@ -2032,46 +2431,27 @@ def collect_movement_history(
             if not page_info.get("hasNextPage"):
                 break
             cursor = page_info.get("endCursor")
+    def payment_key(operation: dict) -> str:
+        auction_id = str((operation.get("auction") or {}).get("id") or "")
+        if operation.get("__typename") == "TokenBid" and f"auction:{auction_id}" in payment_currencies:
+            return f"auction:{auction_id}"
+        return str(operation.get("id") or "")
+
     for operation in operations:
-        currencies = payment_currencies.get(str(operation.get("id") or ""), set())
+        currencies = payment_currencies.get(payment_key(operation), set())
         payment_currency = next(iter(currencies)) if len(currencies) == 1 else ""
         operation["paymentCurrency"] = payment_currency
 
     reward_entries: list[dict] = []
-    cursor = None
-    fixture_page = 0
-    while True:
-        fixture_page += 1
-        data = graphql_request(GAMEWEEK_REWARDS_QUERY, {"last": 25, "before": cursor}, headers=headers)
-        connection = ((data.get("so5") or {}).get("allSo5Fixtures") or {})
-        fixture_dates = []
-        for fixture in connection.get("nodes") or []:
-            fixture_date = fixture.get("rewardsDeliveryDate") or fixture.get("endDate")
-            if fixture_date:
-                fixture_dates.append(_movement_timestamp({"occurred_at": fixture_date}))
-            for reward in fixture.get("mySo5Rewards") or []:
-                reward_fixture = reward.get("so5Fixture") or {}
-                delivered_at = reward_fixture.get("rewardsDeliveryDate")
-                if delivered_at:
-                    fixture_dates.append(_movement_timestamp({"occurred_at": delivered_at}))
-                    if _movement_timestamp({"occurred_at": delivered_at}) < cutoff:
-                        continue
-                reward_entries.append({
-                    "id": f"gameweek:{reward.get('id')}",
-                    "date": reward_fixture.get("rewardsDeliveryDate"),
-                    "entryType": "REWARD",
-                    "provisional": False,
-                    "aasmState": "CONFIRMED",
-                    "amounts": reward.get("amount") or {},
-                    "tokenOperation": reward,
-                })
-        if progress:
-            progress(len(trades), f"{len(reward_entries)} premios de jornada · página {fixture_page}")
-        page_info = connection.get("pageInfo") or {}
-        reached_start = bool(fixture_dates and min(fixture_dates) < cutoff)
-        if reached_start or not page_info.get("hasPreviousPage"):
-            break
-        cursor = page_info.get("startCursor")
+    for event_type in GAMEWEEK_EVENT_TYPES:
+        try:
+            _collect_gameweek_rewards(reward_entries, event_type, cutoff, headers, progress, len(trades))
+        except Exception as exc:
+            # Las jornadas clásicas son el núcleo; los demás torneos son un extra.
+            if event_type == "CLASSIC":
+                raise
+            if progress:
+                progress(len(trades), f"No se pudieron leer los premios {event_type}: {exc}")
 
     cursor = None
     reward_page = 0
@@ -2127,6 +2507,14 @@ def collect_movement_history(
         _pro_mode_rewards(boards, cutoff),
         _pro_mode_notification_rewards(notifications, cutoff, boards),
     )
+    try:
+        essence_credits, essence_debits = _collect_essence_history(cutoff, headers)
+    except Exception as exc:  # Extra: si falla, se mantiene la esencia de premios y niveles.
+        essence_credits, essence_debits = [], []
+        if progress:
+            progress(len(trades), f"No se pudo leer el historial de esencia: {exc}")
+    used_essence = _reconcile_pro_essence(pro_rewards, essence_credits)
+    _drop_monetary_rewards_of_gameweek_prizes(reward_entries)
     _apply_pro_mode_rewards(reward_entries, pro_rewards)
     if progress:
         progress(len(trades), f"{len(pro_rewards)} niveles del modo Pro superados")
@@ -2139,6 +2527,44 @@ def collect_movement_history(
     )
     if progress:
         progress(len(trades), f"{len(crafting_movements)} cartas abiertas con esencia")
+
+    known_assets = {
+        str(card.get("assetId"))
+        for operation in operations + [entry.get("tokenOperation") or {} for entry in reward_entries]
+        for card in _raw_cards_from_operation(operation)
+        if card.get("assetId")
+    } | {
+        str(card.get("asset_id"))
+        for movement in crafting_movements
+        for card in movement.get("cards") or []
+        if card.get("asset_id")
+    }
+    try:
+        promotion_cards = _promotion_reward_cards(cutoff_iso, current_slug, known_assets, headers)
+    except Exception as exc:  # Extra: no debe tumbar el historial.
+        promotion_cards = []
+        if progress:
+            progress(len(trades), f"No se pudieron revisar las cartas de promociones: {exc}")
+    for asset_id, received_at in promotion_cards:
+        # P. ej. la promoción que regalaba esencia o una carta al comprar al instante.
+        reward_entries.append({
+            "id": f"promo:{asset_id}",
+            "date": received_at,
+            "entryType": "REWARD",
+            "provisional": False,
+            "aasmState": "CONFIRMED",
+            "amounts": {},
+            "tokenOperation": {
+                "__typename": "So5Reward",
+                "id": f"promo:{asset_id}",
+                "amount": None,
+                "rewardCards": [{"anyCard": {"assetId": asset_id}}],
+                "rewards": [],
+                "rewardConfigs": [],
+                "_market": "Promoción",
+                "_competition_rarities": [],
+            },
+        })
 
     reward_operations = [entry.get("tokenOperation") or {} for entry in reward_entries]
     asset_ids = sorted({
@@ -2168,6 +2594,14 @@ def collect_movement_history(
             "tokenOperation": operation,
         }], current_slug, card_by_asset))
     ]
+    movements.extend(_shard_purchases(
+        primary_payments, {str(operation.get("id") or "") for operation in operations},
+    ))
+    _apply_paid_amounts(movements, {
+        str(operation.get("id") or ""): paid_cents.get(payment_key(operation))
+        for operation in operations
+        if operation.get("__typename") in {"TokenBid", "TokenPrimaryOffer"}
+    })
 
     reward_groups: dict[str, list[dict]] = {}
     for entry in reward_entries:
@@ -2184,6 +2618,8 @@ def collect_movement_history(
         movements.append(reward)
         known_ids.add(reward["id"])
     movements.extend(crafting_movements)
+    if essence_credits or essence_debits:
+        movements.extend(_essence_movements(essence_credits, essence_debits, used_essence))
     movements = [
         movement for movement in movements
         if _movement_timestamp(movement) >= cutoff

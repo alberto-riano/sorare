@@ -1559,7 +1559,7 @@ class MovementHistoryTests(TestCase):
         self.assertEqual(movements[0]["net_eur"], 6.5)
 
     @patch("web_services.movement_history.graphql_request")
-    def test_collector_recovers_real_eur_currency_without_estimating_credits(self, request):
+    def test_collector_uses_amount_actually_paid_for_auctions(self, request):
         rodrygo = self._api_card(player="Rodrygo")
         rodrygo.update({"assetId": "rodrygo-16", "seasonYear": 2026, "serialNumber": 16})
         rioja = self._api_card(player="L. Rioja")
@@ -1629,12 +1629,14 @@ class MovementHistoryTests(TestCase):
         movements = collect_movement_history(headers={"Authorization": "test"})
         by_player = {movement["cards"][0]["player"]: movement for movement in movements}
 
+        # Lo que salió de la cuenta manda: la diferencia con la puja es descuento.
         self.assertEqual(by_player["Rodrygo"]["currency"], "EUR")
-        self.assertEqual(by_player["Rodrygo"]["credits_eur"], 0)
-        self.assertEqual(by_player["Rodrygo"]["net_eur"], 24.03)
+        self.assertEqual(by_player["Rodrygo"]["credits_eur"], 12.01)
+        self.assertEqual(by_player["Rodrygo"]["net_eur"], 12.02)
+        self.assertEqual(by_player["Rodrygo"]["list_price_eur"], 24.03)
         self.assertEqual(by_player["L. Rioja"]["currency"], "EUR")
-        self.assertEqual(by_player["L. Rioja"]["credits_eur"], 0)
-        self.assertEqual(by_player["L. Rioja"]["net_eur"], 19.01)
+        self.assertEqual(by_player["L. Rioja"]["credits_eur"], 9.51)
+        self.assertEqual(by_player["L. Rioja"]["net_eur"], 9.5)
 
     @patch("dashboard.management.commands.process_sales_queue.collect_movement_history")
     def test_background_sync_replaces_snapshot_only_after_success(self, collect):
@@ -1645,7 +1647,7 @@ class MovementHistoryTests(TestCase):
         self.assertEqual(job.status, MovementSyncJob.Status.SUCCEEDED)
         snapshot = MovementSnapshot.objects.get(user=self.user)
         self.assertEqual(snapshot.movements[0]["id"], "movement-1")
-        self.assertEqual(snapshot.source_version, 22)
+        self.assertEqual(snapshot.source_version, 23)
 
     @patch("web_services.movement_history.graphql_request")
     def test_collector_adds_confirmed_gameweek_rewards(self, request):
@@ -1689,6 +1691,119 @@ class MovementHistoryTests(TestCase):
         self.assertEqual(movements[0]["category"], "reward")
         self.assertEqual(movements[0]["market"], "GW 12 · Rare · Puesto 25")
         self.assertEqual(movements[0]["gross_eur"], 5.0)
+
+    @patch("web_services.movement_history.graphql_request")
+    def test_collector_reads_daily_tournaments_and_paid_amount_by_auction(self, request):
+        card = self._api_card(player="Comprada con descuento")
+        daily_card = self._api_card(player="Premio diario")
+        daily_card["assetId"] = "daily-card"
+        auction = {
+            "__typename": "TokenAuction", "id": "auction-card", "transactionDate": "2026-08-20T10:00:00Z",
+            "anyCards": [{"assetId": card["assetId"]}],
+            "bestBid": {"id": "bid-card", "fiatPayment": True, "amounts": {"eurCents": 4069, "referenceCurrency": "EUR"}},
+        }
+        daily_reward = {
+            "__typename": "So5Reward", "id": "daily-reward", "slug": "daily-reward", "amount": None,
+            "rewardCards": [{"anyCard": {"assetId": "daily-card"}}],
+            "so5Fixture": {"gameWeek": 3, "shortDisplayName": "Diario 3", "rewardsDeliveryDate": "2026-08-21T12:00:00Z"},
+            "so5Leaderboard": {"displayName": "Daily"},
+            "conversionCredit": {"percentageDiscount": 0.5, "maxDiscount": {"eurCents": 2000}},
+        }
+        # El apunte lleva otro Bid distinto del bestBid, pero la misma subasta.
+        payment = {
+            "id": "payment", "provisional": False, "aasmState": "CONFIRMED",
+            "amounts": {"eurCents": -2034, "referenceCurrency": "EUR"},
+            "tokenOperation": {"__typename": "TokenBid", "id": "other-bid", "auction": {"id": "auction-card"}},
+        }
+        shards = {
+            "id": "shards-payment", "date": "2026-12-17T11:32:24Z", "provisional": False, "aasmState": "CONFIRMED",
+            "amounts": {"eurCents": -3995, "referenceCurrency": "EUR"},
+            "tokenOperation": {"__typename": "TokenPrimaryOffer", "id": "TokenPrimaryOffer:shards"},
+        }
+        promo_card = self._api_card(player="Carlos López")
+        promo_card["assetId"] = "promo-card"
+        empty_entries = {"currentUser": {"accountEntries": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
+
+        def response(query, variables, headers=None):
+            if "CompletedTrades" in query:
+                return {"currentUser": {"slug": "burguis", "trades": {"nodes": [auction], "pageInfo": {"hasNextPage": False}}}}
+            if "MovementPaymentAccounts" in query:
+                nodes = [payment, shards] if variables.get("currencies") == ["EUR"] else []
+                return {"currentUser": {"accountEntries": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}
+            if "MovementOwnedSinceCards" in query:
+                return {"currentUser": {"cards": {"nodes": [
+                    {"assetId": card["assetId"], "ownershipHistory": [{"from": "2026-08-20T10:00:00Z", "transferType": "ENGLISH_AUCTION", "user": {"slug": "burguis"}}]},
+                    {"assetId": "promo-card", "ownershipHistory": [{"from": "2026-10-16T09:06:40Z", "transferType": "REWARD", "user": {"slug": "burguis"}}]},
+                ], "pageInfo": {"hasNextPage": False}}}}
+            if "GameweekRewards" in query:
+                rewards = [daily_reward] if variables["eventType"] == "DAILY" else []
+                return {"so5": {"allSo5Fixtures": {"nodes": [{"id": "f", "mySo5Rewards": rewards}], "pageInfo": {"hasPreviousPage": False}}}}
+            if "CraftedCards" in query:
+                return {"currentUser": {"slug": "burguis", "cardShardsChests": []}}
+            if "MovementCards" in query:
+                return {"tokens": {"anyCards": [card, daily_card, promo_card]}}
+            return empty_entries
+
+        request.side_effect = response
+        movements = {movement["id"]: movement for movement in collect_movement_history(headers={"Authorization": "test"})}
+
+        shard_purchase = movements["TokenPrimaryOffer:shards"]
+        self.assertEqual((shard_purchase["market"], shard_purchase["cash_direction"], shard_purchase["gross_eur"]), ("Compra de shards", "purchase", 39.95))
+        promo = movements["promo:promo-card"]
+        self.assertEqual((promo["market"], promo["reward_type"], promo["cards"][0]["player"]), ("Promoción", "card", "Carlos López"))
+
+        purchase = movements["bid-card"]
+        self.assertEqual((purchase["gross_eur"], purchase["list_price_eur"], purchase["credits_eur"]), (20.34, 40.69, 20.35))
+        self.assertEqual(purchase["currency"], "EUR")
+        daily = movements["daily-reward"]
+        self.assertEqual(daily["reward_type"], "card")
+        self.assertEqual(daily["market"], "Diario 3 · Daily")
+        self.assertIn("Crédito de conversión 50% (hasta 20,00 €)", daily["reward_item_label"])
+        self.assertEqual(
+            [call.args[1]["eventType"] for call in request.call_args_list if "GameweekRewards" in call.args[0]],
+            ["CLASSIC", "DAILY", "RANDOMIZED", "MEDIA_LEAGUE"],
+        )
+
+    def test_pro_level_essence_takes_rarity_and_amount_actually_credited(self):
+        from web_services.movement_history import _essence_movements, _reconcile_pro_essence
+        pro = [{
+            "id": "task-1", "completed_at": "2026-10-11T16:17:00Z", "label": "Modo Pro · LALIGA EA SPORTS · Nivel 1",
+            "essence": [{"__typename": "CardShardsReward", "quantity": 950, "rarity": "limited"}],
+        }]
+        credits = [
+            {"id": "step", "source": "TaskSource", "date": "2026-10-11T16:24:00Z", "label": "Step 1",
+             "description": "Mission", "quantity": 237, "rarity": "rare"},
+            {"id": "daily", "source": "TaskSource", "date": "2026-10-11T16:30:00Z", "label": "Interception - All Matches",
+             "description": "Daily Mission", "quantity": 50, "rarity": "limited"},
+            {"id": "wheel", "source": "ProbabilisticBundleSource", "date": "2026-10-12T10:00:00Z", "label": "Wheel Reward",
+             "description": "", "quantity": 100, "rarity": "rare"},
+            {"id": "gw", "source": "So5RewardSource", "date": "2026-10-12T10:00:00Z", "label": "GW1",
+             "description": "", "quantity": 300, "rarity": "rare"},
+        ]
+        debits = [
+            {"id": "craft", "source": "CardSource", "date": "2026-10-13T10:00:00Z", "label": "Craft", "description": "", "quantity": 1000, "rarity": "rare"},
+            {"id": "clue", "source": "InGameCurrencySource", "date": "2026-10-13T10:00:00Z", "label": "Rare Country Craft Clue", "description": "", "quantity": 1000, "rarity": "rare"},
+        ]
+
+        used = _reconcile_pro_essence(pro, credits)
+        extra = {movement["id"]: movement for movement in _essence_movements(credits, debits, used)}
+
+        self.assertEqual(used, {"step"})
+        self.assertEqual(pro[0]["essence"], [{"__typename": "CardShardsReward", "quantity": 237, "rarity": "rare"}])
+        self.assertEqual(set(extra), {"essence:daily", "essence:wheel", "essence-out:clue"})
+        self.assertEqual(extra["essence:daily"]["market"], "Misión diaria · Interception - All Matches")
+        self.assertEqual((extra["essence:wheel"]["reward_type"], extra["essence:wheel"]["essence_quantity"]), ("essence", 100))
+        self.assertEqual((extra["essence-out:clue"]["category"], extra["essence-out:clue"]["essence_spent"]), ("essence_spent", 1000))
+
+    def test_monetary_reward_of_a_gameweek_prize_is_not_a_second_prize(self):
+        from web_services.movement_history import _drop_monetary_rewards_of_gameweek_prizes
+        entries = [
+            {"id": "gameweek:So5Reward:b19e", "entryType": "REWARD", "tokenOperation": {"__typename": "So5Reward", "id": "So5Reward:b19e"}},
+            {"id": "pay-dup", "entryType": "PAYMENT", "tokenOperation": {"__typename": "TokenMonetaryReward", "id": "MonetaryReward:1", "rewardId": "b19e"}},
+            {"id": "pay-pro", "entryType": "PAYMENT", "tokenOperation": {"__typename": "TokenMonetaryReward", "id": "MonetaryReward:2", "rewardId": "other"}},
+        ]
+        _drop_monetary_rewards_of_gameweek_prizes(entries)
+        self.assertEqual([entry["id"] for entry in entries], ["gameweek:So5Reward:b19e", "pay-pro"])
 
     @patch("web_services.movement_history.graphql_request")
     def test_collector_adds_pro_mode_levels_and_their_payments(self, request):

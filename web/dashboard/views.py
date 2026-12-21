@@ -632,6 +632,8 @@ REWARD_MODES = {"pro": "Pro", "arena": "Arena", "common": "Common", "other": "Ot
 def _reward_mode(row):
     """Modo de juego del premio: Pro (tableros de niveles), Arena (jornada) u otros."""
     market = str(row.get("market") or "").strip()
+    if row.get("essence_source") or market == "Promoción":
+        return "other"
     if market.startswith("Modo Pro ·"):
         return "pro"
     if market.startswith("Hot Streaks"):
@@ -840,7 +842,9 @@ def movements(request):
         main_cards = _movement_main_cards(row)
         essence = row.get("essence") or []
         occurred_at = row.get("occurred_at_dt")
-        if category == "all" and row.get("category") in {"reward", "crafting"}:
+        if category == "all" and row.get("category") in {"reward", "crafting", "essence_spent"}:
+            continue
+        if row.get("category") == "essence_spent":
             continue
         if category == "trading":
             continue
@@ -994,12 +998,24 @@ def movements(request):
         card.get("market_floor_eur") is None
         for card in pending_trading_card_rows
     )
+    essence_spent_other = {"limited": 0, "rare": 0, "super_rare": 0}
+    for row in prepared_rows:
+        if row.get("category") == "essence_spent" and in_selected_window(row):
+            spent_rarity = str(row.get("essence_spent_rarity") or "")
+            if spent_rarity in essence_spent_other:
+                essence_spent_other[spent_rarity] += int(row.get("essence_spent") or 0)
     totals = {
+        "essence_spent_other_limited": essence_spent_other["limited"],
+        "essence_spent_other_rare": essence_spent_other["rare"],
+        "essence_spent_other_super_rare": essence_spent_other["super_rare"],
+        "essence_spent_other": sum(essence_spent_other.values()),
         "purchases": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases),
         "sales_gross": sum(Decimal(str(row.get("gross_eur") or 0)) for row in sales),
         "sales_net": sum(Decimal(str(row.get("net_eur") or 0)) for row in sales),
         "fees": sum(Decimal(str(row.get("fee_eur") or 0)) for row in summary_rows),
         "purchase_count": len(purchases),
+        # Lo que Sorare no cobró de la puja o el precio (créditos de conversión).
+        "purchase_credits": sum(Decimal(str(row.get("credits_eur") or 0)) for row in purchases),
         "purchases_inseason": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_inseason),
         "purchases_classic": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_classic),
         "purchases_mixed": sum(Decimal(str(row.get("gross_eur") or 0)) for row in purchases_mixed),
@@ -1014,7 +1030,8 @@ def movements(request):
         "rewards": len(rewards),
         "reward_money": sum(Decimal(str(row.get("gross_eur") or 0)) for row in rewards if row.get("reward_type") == "money"),
         "reward_money_in_window": reward_money_in_window,
-        "reward_cards": sum(len(row.get("cards") or []) for row in rewards if row.get("reward_type") == "card"),
+        # Un premio puede traer dinero o esencia y además cartas: se cuentan todas.
+        "reward_cards": sum(len(row.get("cards") or []) for row in rewards),
         "essence_limited": essence_totals["limited"],
         "essence_rare": essence_totals["rare"],
         "essence_super_rare": essence_totals["super_rare"],
@@ -1083,7 +1100,7 @@ def movements(request):
         "active_sync": active_sync,
         "page_obj": page_obj,
         "total_rows": len(display_rows),
-        "all_count": sum(row.get("category") not in {"reward", "crafting"} for row in all_movements),
+        "all_count": sum(row.get("category") not in {"reward", "crafting", "essence_spent"} for row in all_movements),
         "laliga_count": sum(row.get("category") == "laliga_inseason" for row in all_movements),
         "reward_count": sum(row.get("category") == "reward" for row in all_movements),
         "other_count": sum(row.get("category") == "other" for row in all_movements),
